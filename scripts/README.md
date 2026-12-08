@@ -1,6 +1,6 @@
 # Training Scripts
 
-Scripts for preparing training data and fine-tuning the EfficientNetV2-S hummingbird classifier.  Training is designed to run on an HPC cluster with Slurm and Singularity — the SLURM scripts reference NYU Greene–specific paths and must be adapted for other clusters.
+Scripts for preparing training data and fine-tuning the EfficientNetV2-S hummingbird classifier. Training is designed to run on an HPC cluster with Slurm and Singularity — the SLURM scripts reference NYU Torch–specific paths and must be adapted for other clusters.
 
 ---
 
