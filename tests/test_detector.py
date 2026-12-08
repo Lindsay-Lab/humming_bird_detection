@@ -136,7 +136,7 @@ def test_wrong_class_name_logs_warning(caplog):
 
     with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
         mock_instance = MagicMock()
-        mock_instance.names = {14: "fish"}  # id exists but name is wrong
+        mock_instance.names = {0: "person", 14: "fish"}  # id exists but name is wrong
         mock_yolo_cls.return_value = mock_instance
         with caplog.at_level(logging.WARNING):
             BirdDetector(
@@ -162,3 +162,264 @@ def test_build_detector_factory():
     assert d.bird_class_id == 14
     assert d.confidence_threshold == 0.3
     assert d.slice_size is None
+
+
+def test_build_detector_resolves_device():
+    """build_detector() resolves detector.device and stores it on the detector."""
+    cfg = {
+        "detector": {
+            "model": "yolo11n.pt",
+            "bird_class_id": 14,
+            "confidence_threshold": 0.3,
+            "device": "cpu",
+        }
+    }
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {14: "bird"}
+        d = build_detector(cfg)
+    assert d.device == "cpu"
+
+
+def test_build_detector_device_defaults_to_auto():
+    """A config without detector.device resolves as auto."""
+    cfg = {
+        "detector": {
+            "model": "yolo11n.pt",
+            "bird_class_id": 14,
+            "confidence_threshold": 0.3,
+        }
+    }
+    with (
+        patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls,
+        patch(
+            "humming_bird_detection.models.detector.resolve_device",
+            return_value="cuda",
+        ) as mock_resolve,
+    ):
+        mock_yolo_cls.return_value.names = {14: "bird"}
+        d = build_detector(cfg)
+    mock_resolve.assert_called_once_with(None)
+    assert d.device == "cuda"
+
+
+def test_direct_pass_uses_device(detector):
+    """The direct YOLO pass runs on the detector's device."""
+    detector.device = "cuda:0"
+    detector._model.return_value = _make_results([])
+    detector.detect(np.zeros((100, 100, 3), dtype=np.uint8))
+    assert detector._model.call_args.kwargs["device"] == "cuda:0"
+
+
+def test_sahi_model_uses_device(tiled_detector):
+    """SAHI is built on the detector's device, not hard-coded to CPU."""
+    tiled_detector.device = "cuda"
+    with patch("sahi.AutoDetectionModel.from_pretrained") as mock_from_pretrained:
+        tiled_detector._get_sahi_model()
+    assert mock_from_pretrained.call_args.kwargs["device"] == "cuda"
+
+
+# ---------------------------------------------------------------------------
+# Input size and coarse SAHI grid (SPECS.md F2)
+# ---------------------------------------------------------------------------
+
+# Camera-trap frame with the 272 px metadata strip removed.
+_FRAME = np.zeros((4624, 8704, 3), dtype=np.uint8)
+
+
+def _grid_detector(grid=(3, 2), overlap=0.2, **kw) -> BirdDetector:
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {14: "bird"}
+        return BirdDetector(
+            model_path=Path("/fake/model.pt"),
+            bird_class_id=14,
+            slice_grid=grid,
+            overlap_ratio=overlap,
+            **kw,
+        )
+
+
+@pytest.mark.parametrize("grid", [(1, 1), (2, 1), (3, 2), (4, 3)])
+@pytest.mark.parametrize("overlap", [0.0, 0.2, 0.3])
+def test_grid_yields_cols_times_rows_sahi_slices(grid, overlap):
+    """The derived tile size makes SAHI's own slicer produce exactly cols x rows tiles."""
+    from sahi.slicing import get_slice_bboxes
+
+    d = _grid_detector(grid, overlap)
+    tile_h, tile_w = d.tile_shape(_FRAME)
+    boxes = get_slice_bboxes(
+        image_height=_FRAME.shape[0],
+        image_width=_FRAME.shape[1],
+        slice_height=tile_h,
+        slice_width=tile_w,
+        overlap_height_ratio=overlap,
+        overlap_width_ratio=overlap,
+    )
+    assert len(boxes) == grid[0] * grid[1]
+    assert d._expected_tile_count(_FRAME) == grid[0] * grid[1]
+    # Tiles reach the far edges.
+    assert max(b[2] for b in boxes) == _FRAME.shape[1]
+    assert max(b[3] for b in boxes) == _FRAME.shape[0]
+
+
+def test_grid_3x2_tile_shape():
+    assert _grid_detector((3, 2), 0.2).tile_shape(_FRAME) == (2569, 3348)
+
+
+def test_slice_size_and_grid_are_exclusive():
+    with pytest.raises(ValueError, match="not both"):
+        _grid_detector((2, 1), slice_size=1280)
+
+
+@pytest.mark.parametrize("grid", [(0, 1), (2,), (2, 1, 1)])
+def test_invalid_grid_raises(grid):
+    with pytest.raises(ValueError, match="slice_grid"):
+        _grid_detector(grid)
+
+
+def test_direct_pass_uses_imgsz():
+    d = _grid_detector(imgsz=960)
+    d._model.return_value = _make_results([[10.0, 20.0, 100.0, 200.0, 0.8, 14.0]])
+    d.detect(np.zeros((100, 100, 3), dtype=np.uint8))
+    assert d._model.call_args.kwargs["imgsz"] == 960
+
+
+def test_sahi_fallback_uses_grid_tiles_and_skips_standard_pred():
+    """SAHI runs only after an empty direct pass, with grid tiles and no repeated full pass."""
+    d = _grid_detector((3, 2), 0.2)
+    d._model.return_value = _make_results([])
+    sliced = MagicMock()
+    sliced.object_prediction_list = []
+    with (
+        patch(
+            "humming_bird_detection.models.detector.get_sliced_prediction",
+            return_value=sliced,
+        ) as mock_sliced,
+        patch.object(d, "_get_sahi_model", return_value=MagicMock()),
+    ):
+        d.detect(_FRAME)
+    kw = mock_sliced.call_args.kwargs
+    assert (kw["slice_height"], kw["slice_width"]) == (2569, 3348)
+    assert kw["perform_standard_pred"] is False
+
+
+def test_sahi_model_uses_imgsz():
+    d = _grid_detector(imgsz=640)
+    with patch("sahi.AutoDetectionModel.from_pretrained") as mock_from_pretrained:
+        d._get_sahi_model()
+    assert mock_from_pretrained.call_args.kwargs["image_size"] == 640
+
+
+def _cfg(**det):
+    return {
+        "detector": {
+            "model": "yolo11x.pt",
+            "bird_class_id": 14,
+            "confidence_threshold": 0.2,
+            "device": "cpu",
+            **det,
+        }
+    }
+
+
+def test_build_detector_reads_grid_and_imgsz():
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {14: "bird"}
+        d = build_detector(_cfg(slice_grid=[3, 2], imgsz=800))
+    assert d.slice_grid == (3, 2)
+    assert d.slice_size is None
+    assert d.imgsz == 800
+
+
+def test_build_detector_grid_overrides_legacy_slice_size(caplog):
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {14: "bird"}
+        with caplog.at_level("WARNING"):
+            d = build_detector(_cfg(slice_grid=[2, 1], slice_size=1280))
+    assert d.slice_grid == (2, 1) and d.slice_size is None
+    assert any("ignoring slice_size" in r.message for r in caplog.records)
+
+
+def test_build_detector_legacy_slice_size_still_loads():
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {14: "bird"}
+        d = build_detector(_cfg(slice_size=1280))
+    assert d.slice_size == 1280 and d.slice_grid is None and d.imgsz == 640
+
+
+def test_single_class_model_needs_no_bird_name(caplog):
+    """A 1-class fine-tuned model (Ultralytics may call its class 'item') loads silently."""
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {0: "item"}
+        with caplog.at_level("WARNING"):
+            BirdDetector(model_path=Path("/fake/model.pt"), bird_class_id=0)
+    assert not caplog.records
+
+
+# ---------------------------------------------------------------------------
+# Seed ensemble (detector.architecture / detector.num_seeds)
+# ---------------------------------------------------------------------------
+
+
+def _member(rows, tiled=None):
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {0: "bird"}
+        d = BirdDetector(
+            model_path=Path("/fake.pt"),
+            bird_class_id=0,
+            confidence_threshold=0.2,
+            slice_grid=(2, 1) if tiled is not None else None,
+        )
+    d._model.return_value = _make_results(rows)
+    if tiled is not None:
+        d._detect_tiled = MagicMock(return_value=tiled)
+    return d
+
+
+def test_ensemble_merges_overlapping_boxes_and_keeps_unique_ones():
+    from humming_bird_detection.models.detector import EnsembleDetector
+
+    a = _member(
+        [[0, 0, 100, 100, 0.9, 0], [500, 500, 600, 600, 0.1, 0]]
+    )  # 2nd below threshold
+    b = _member([[5, 5, 102, 98, 0.7, 0]])  # same bird as a's first box
+    c = _member([[300, 300, 380, 390, 0.4, 0]])  # a bird only c found
+    ens = EnsembleDetector([a, b, c])
+    dets = ens.detect(np.zeros((700, 700, 3), dtype=np.uint8))
+    assert [d.confidence for d in dets] == pytest.approx([0.9, 0.4])
+    assert ens.last_pass == "direct"
+
+
+def test_ensemble_runs_sahi_only_when_no_member_finds_a_bird():
+    from humming_bird_detection.models.detector import Detection, EnsembleDetector
+
+    tiled = [Detection(bbox=(1, 1, 50, 50), confidence=0.5)]
+    a, b = _member([], tiled=tiled), _member([[0, 0, 10, 10, 0.8, 0]], tiled=tiled)
+    ens = EnsembleDetector([a, b])
+    ens.detect(np.zeros((100, 100, 3), dtype=np.uint8))
+    a._detect_tiled.assert_not_called()
+    b._model.return_value = _make_results([])
+    out = EnsembleDetector([a, b]).detect(np.zeros((100, 100, 3), dtype=np.uint8))
+    assert len(out) == 1 and a._detect_tiled.call_count == 1
+
+
+def test_build_detector_returns_ensemble_for_several_seeds(monkeypatch):
+    from humming_bird_detection.models.detector import EnsembleDetector
+
+    paths = [Path(f"/fake/s{i}.pt") for i in range(3)]
+    monkeypatch.setattr(
+        "humming_bird_detection.models.detector.detector_paths", lambda cfg: paths
+    )
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {0: "bird"}
+        det = build_detector(
+            {
+                "detector": {
+                    "architecture": "yolo11m",
+                    "num_seeds": 3,
+                    "bird_class_id": 0,
+                    "confidence_threshold": 0.2,
+                    "device": "cpu",
+                }
+            }
+        )
+    assert isinstance(det, EnsembleDetector) and len(det.members) == 3
