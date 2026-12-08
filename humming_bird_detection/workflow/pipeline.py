@@ -39,6 +39,7 @@ _RECORD_FIELDS = [
     "detection_confidence",
     "classification_confidence",
     "is_hummingbird",
+    "ocr_repairs",
 ]
 
 
@@ -74,6 +75,139 @@ def _iter_progress(iterable, total: int, desc: str):
             )
 
 
+# Column order of the photo-level table (one row per processed photo, blanks
+# included).  Counts and flags are joined in after post-processing.
+_PHOTO_FIELDS = [
+    "filename",
+    "date",
+    "time",
+    "temperature",
+    "camera",
+    "status",
+    "detector_pass",
+    "num_detections",
+    "image_width",
+    "image_height",
+    "seconds",
+    "ocr_repairs",
+]
+
+# Values of the photo-level ``status`` column.
+STATUS_OK = "ok"  # image read and OCR found date, time and camera
+STATUS_OCR_INCOMPLETE = "ocr_incomplete"  # some metadata field could not be read
+STATUS_NO_OCR = "ocr_skipped"  # blank photo and metadata.ocr_all_photos is false
+STATUS_UNREADABLE = "unreadable"  # the file could not be decoded as an image
+STATUS_ERROR = "error"  # processing raised an exception (see the log)
+
+
+def _photo_record(name: str, **fields) -> dict:
+    rec = {k: None for k in _PHOTO_FIELDS}
+    rec.update({"filename": name, "num_detections": 0, **fields})
+    return rec
+
+
+def process_photo(
+    image_path: str | Path,
+    detector: BirdDetector,
+    classifier: HummingbirdClassifier,
+    cfg: dict,
+    name: str | None = None,
+) -> tuple[dict, list[dict]]:
+    """Process one photo; return (photo record, bird records).
+
+    The photo record exists for every photo, blanks and unreadable files
+    included, and carries the OCR metadata and a ``status``.  OCR runs on
+    blank photos only when ``metadata.ocr_all_photos`` is true (the shipped
+    config sets it; an absent key keeps the older bird-photos-only behaviour).
+    *name* is the identifier written to the ``filename`` column; it defaults
+    to the file name and is the path relative to the input directory in
+    recursive runs.
+    """
+    t0 = time.perf_counter()
+    image_path = Path(image_path)
+    name = name or image_path.name
+    margin_px: int = cfg["image"]["margin_px"]
+    ocr_all = bool(cfg.get("metadata", {}).get("ocr_all_photos", False))
+
+    image = cv2.imread(str(image_path))
+    if image is None:
+        logger.warning("Could not read image: %s", image_path)
+        return (
+            _photo_record(
+                name, status=STATUS_UNREADABLE, seconds=time.perf_counter() - t0
+            ),
+            [],
+        )
+
+    h, w = image.shape[:2]
+    margin = extract_margin(image, margin_px)
+    inference_image = image[:-margin_px, :, :]
+
+    detections = detector.detect(inference_image)
+    detector_pass = getattr(detector, "last_pass", None)
+    if not isinstance(detector_pass, str):  # mocks and older detectors
+        detector_pass = None
+
+    metadata = None
+    if detections or ocr_all:
+        metadata = parse_metadata(image_path.name, margin)
+
+    records = []
+    if detections:
+        crops = [
+            crop_and_resize(
+                inference_image,
+                d.bbox,
+                pad_fraction=cfg["preprocessing"]["pad_fraction"],
+                output_size=cfg["classifier"]["image_size"],
+            )
+            for d in detections
+        ]
+        predictions = classifier.predict(crops)
+        for i, (det, (label, conf)) in enumerate(zip(detections, predictions)):
+            x1, y1, x2, y2 = det.bbox
+            records.append(
+                {
+                    "filename": name,
+                    "date": metadata.date,
+                    "time": metadata.time,
+                    "temperature": metadata.temperature,
+                    "camera": metadata.camera_id,
+                    "bird_index": i,
+                    "bbox_x1": x1,
+                    "bbox_y1": y1,
+                    "bbox_x2": x2,
+                    "bbox_y2": y2,
+                    "detection_confidence": det.confidence,
+                    "classification_confidence": conf,
+                    "is_hummingbird": bool(label),
+                    "ocr_repairs": metadata.ocr_repairs,
+                }
+            )
+
+    if metadata is None:
+        status = STATUS_NO_OCR
+    elif None in (metadata.date, metadata.time, metadata.camera_id):
+        status = STATUS_OCR_INCOMPLETE
+    else:
+        status = STATUS_OK
+    photo = _photo_record(
+        name,
+        date=getattr(metadata, "date", None),
+        time=getattr(metadata, "time", None),
+        temperature=getattr(metadata, "temperature", None),
+        camera=getattr(metadata, "camera_id", None),
+        ocr_repairs=getattr(metadata, "ocr_repairs", None),
+        status=status,
+        detector_pass=detector_pass,
+        num_detections=len(detections),
+        image_width=w,
+        image_height=h,
+        seconds=round(time.perf_counter() - t0, 3),
+    )
+    return photo, records
+
+
 def process_image(
     image_path: str | Path,
     detector: BirdDetector,
@@ -86,71 +220,37 @@ def process_image(
     Each record shares the same metadata (filename, date, time, temperature, camera) and
     carries per-bird fields: bird_index, bbox_x1/y1/x2/y2 (pixel coordinates of
     the detection in the original image), detection_confidence,
-    classification_confidence, and is_hummingbird label.
+    classification_confidence, and is_hummingbird label.  See
+    :func:`process_photo` for the photo-level record as well.
     """
-    image_path = Path(image_path)
-    margin_px: int = cfg["image"]["margin_px"]
-
-    image = cv2.imread(str(image_path))
-    if image is None:
-        logger.warning("Could not read image: %s", image_path)
-        return []
-
-    margin = extract_margin(image, margin_px)
-    inference_image = image[:-margin_px, :, :]
-
-    detections = detector.detect(inference_image)
-    if not detections:
-        return []
-
-    crops = [
-        crop_and_resize(
-            inference_image,
-            d.bbox,
-            pad_fraction=cfg["preprocessing"]["pad_fraction"],
-            output_size=cfg["classifier"]["image_size"],
-        )
-        for d in detections
-    ]
-
-    predictions = classifier.predict(crops)
-    metadata = parse_metadata(image_path.name, margin)
-
-    records = []
-    for i, (det, (label, conf)) in enumerate(zip(detections, predictions)):
-        x1, y1, x2, y2 = det.bbox
-        records.append(
-            {
-                "filename": image_path.name,
-                "date": metadata.date,
-                "time": metadata.time,
-                "temperature": metadata.temperature,
-                "camera": metadata.camera_id,
-                "bird_index": i,
-                "bbox_x1": x1,
-                "bbox_y1": y1,
-                "bbox_x2": x2,
-                "bbox_y2": y2,
-                "detection_confidence": det.confidence,
-                "classification_confidence": conf,
-                "is_hummingbird": bool(label),
-            }
-        )
-    return records
+    return process_photo(image_path, detector, classifier, cfg)[1]
 
 
-def _list_input_images(input_dir: Path) -> list[Path]:
+def _list_input_images(input_dir: Path, recursive: bool = False) -> list[Path]:
     """Return the sorted, de-duplicated list of JPEGs in *input_dir*.
 
     Case-insensitive filesystems can surface the same file twice via both the
     ``*.jpg`` and ``*.JPG`` globs; we de-duplicate by resolved path so each
-    image is processed exactly once.
+    image is processed exactly once.  With *recursive*, sub-directories are
+    searched too (e.g. one folder per camera or memory card).
     """
     seen: dict[str, Path] = {}
+    glob = input_dir.rglob if recursive else input_dir.glob
     for pattern in ("*.jpg", "*.JPG", "*.jpeg", "*.JPEG"):
-        for p in input_dir.glob(pattern):
-            seen.setdefault(str(p.resolve()), p)
-    return sorted(seen.values(), key=lambda p: p.name)
+        for p in glob(pattern):
+            if p.is_file():
+                seen.setdefault(str(p.resolve()), p)
+    return sorted(seen.values(), key=lambda p: p.relative_to(input_dir).as_posix())
+
+
+def _photo_id(path: Path, input_dir: Path) -> str:
+    """Identifier of a photo: its path relative to the input directory.
+
+    For a flat directory this is the file name.  In recursive runs it keeps
+    photos with the same name in different folders apart (camera counters
+    restart, so names like ``03_WSCT0001.JPG`` recur across memory cards).
+    """
+    return path.relative_to(input_dir).as_posix()
 
 
 def process_directory(
@@ -161,15 +261,19 @@ def process_directory(
     cfg: dict,
     resume: bool = False,
     progress: bool = True,
+    photos_csv: str | Path | None = None,
+    recursive: bool = False,
 ) -> pd.DataFrame:
     """Process all JPEGs in input_dir and write a CSV of observations.
 
     If output_csv is None, the file is written to
     ``reports/<input_dir_name>_<YYYYMMDD_HHMMSS>.csv``.
 
-    A companion per-photo CSV is written alongside the bird-level CSV when
-    *output_csv* is not None — its path is derived by inserting ``_per_photo``
-    before the ``.csv`` extension.
+    A companion photo-level CSV (one row per processed photo, blank photos
+    included) is written to *photos_csv*; by default its path is derived by
+    inserting ``_per_photo`` before the ``.csv`` extension.  With *recursive*,
+    photos in sub-directories are processed and the ``filename`` column holds
+    the path relative to *input_dir*.
 
     Robustness features
     -------------------
@@ -206,28 +310,48 @@ def process_directory(
         output_csv = Path("reports") / f"{input_dir.name}_{timestamp}.csv"
     output_csv = Path(output_csv)
     output_csv.parent.mkdir(parents=True, exist_ok=True)
+    if photos_csv is None:
+        photos_csv = output_csv.parent / output_csv.name.replace(
+            ".csv", "_per_photo.csv"
+        )
+    photos_csv = Path(photos_csv)
 
     partial_csv = output_csv.parent / (output_csv.stem + ".partial.csv")
+    photos_partial = photos_csv.parent / (photos_csv.stem + ".partial.csv")
 
-    jpg_files = _list_input_images(input_dir)
+    jpg_files = _list_input_images(input_dir, recursive=recursive)
     total_images = len(jpg_files)
 
     # --- Resume: reload records from a prior partial run ---
     prior_records: list[dict] = []
+    prior_photos: list[dict] = []
     processed_filenames: set[str] = set()
     if resume and partial_csv.exists():
         prior_df = pd.read_csv(partial_csv)
         prior_records = prior_df.to_dict("records")
-        processed_filenames = set(prior_df["filename"].unique())
+        processed_filenames = set(prior_df["filename"].astype(str).unique())
         # Blank images are recorded as a sentinel row with bird_index == -1.
         prior_records = [r for r in prior_records if r.get("bird_index", 0) != -1]
+        if photos_partial.exists():
+            prior_photos = pd.read_csv(photos_partial).to_dict("records")
+            # A photo counts as done only when both sidecars hold it.
+            done_photos = {str(r["filename"]) for r in prior_photos}
+            processed_filenames &= done_photos
+            prior_photos = [
+                r for r in prior_photos if str(r["filename"]) in processed_filenames
+            ]
+            prior_records = [
+                r for r in prior_records if str(r["filename"]) in processed_filenames
+            ]
         logger.info(
             "Resuming: %d images already processed (from %s)",
             len(processed_filenames),
             partial_csv,
         )
 
-    pending = [p for p in jpg_files if p.name not in processed_filenames]
+    pending = [
+        p for p in jpg_files if _photo_id(p, input_dir) not in processed_filenames
+    ]
     logger.info(
         "Processing %d images in %s (%d already done, %d pending)",
         total_images,
@@ -236,38 +360,74 @@ def process_directory(
         len(pending),
     )
 
-    # --- Open the partial sidecar for incremental appends ---
-    write_header = not (resume and partial_csv.exists())
-    fh = partial_csv.open("a", newline="")
+    # --- Open the partial sidecars for incremental appends ---
+    resuming = resume and partial_csv.exists()
+    if resuming:
+        # Rewrite both sidecars with the consistent prior state, so a photo
+        # interrupted between the two appends is processed again cleanly.
+        pd.DataFrame(
+            prior_records
+            + [
+                {"filename": f, "bird_index": -1}
+                for f in sorted(
+                    processed_filenames - {str(r["filename"]) for r in prior_records}
+                )
+            ],
+            columns=_RECORD_FIELDS,
+        ).to_csv(partial_csv, index=False)
+        pd.DataFrame(prior_photos, columns=_PHOTO_FIELDS).to_csv(
+            photos_partial, index=False
+        )
+    fh = partial_csv.open("a" if resuming else "w", newline="")
+    pfh = photos_partial.open("a" if resuming else "w", newline="")
     writer = csv.DictWriter(fh, fieldnames=_RECORD_FIELDS)
-    if write_header:
+    pwriter = csv.DictWriter(pfh, fieldnames=_PHOTO_FIELDS)
+    if not resuming:
         writer.writeheader()
-        fh.flush()
+        pwriter.writeheader()
 
     records: list[dict] = list(prior_records)
+    photos: list[dict] = list(prior_photos)
     iterator = pending
     if progress:
         iterator = _iter_progress(pending, total=len(pending), desc="Detecting")
 
     try:
         for img_path in iterator:
-            img_records = process_image(img_path, detector, classifier, cfg)
+            name = _photo_id(img_path, input_dir)
+            try:
+                photo, img_records = process_photo(
+                    img_path, detector, classifier, cfg, name=name
+                )
+            except RuntimeError as e:
+                if "out of memory" in str(e).lower():
+                    raise
+                logger.exception("Processing failed for %s", img_path)
+                photo, img_records = _photo_record(name, status=STATUS_ERROR), []
+            except Exception:
+                # One corrupt file must not end a run over tens of thousands.
+                logger.exception("Processing failed for %s", img_path)
+                photo, img_records = _photo_record(name, status=STATUS_ERROR), []
             if img_records:
                 for rec in img_records:
                     writer.writerow({k: rec.get(k) for k in _RECORD_FIELDS})
                 records.extend(img_records)
             else:
                 # Sentinel row so blanks are counted correctly on resume.
-                writer.writerow({"filename": img_path.name, "bird_index": -1})
+                writer.writerow({"filename": name, "bird_index": -1})
             fh.flush()
+            pwriter.writerow(photo)
+            pfh.flush()
+            photos.append(photo)
     finally:
         fh.close()
+        pfh.close()
 
     # Reconstruct blank count from the full image set vs. images with records.
-    filenames_with_birds = {r["filename"] for r in records}
+    filenames_with_birds = {str(r["filename"]) for r in records}
     blank_count = total_images - len(filenames_with_birds)
 
-    df = pd.DataFrame(records)
+    df = pd.DataFrame(records, columns=_RECORD_FIELDS if not records else None)
     df = apply_postprocessors(df, build_postprocessors(cfg))
     df.attrs["total_images"] = total_images
     df.attrs["blank_images"] = blank_count
@@ -281,18 +441,68 @@ def process_directory(
         blank_count,
     )
 
-    # --- Per-photo CSV ---
-    from humming_bird_detection.workflow.postprocessing import aggregate_to_photos
+    # --- Photo-level CSV: every photo, with bird counts and flags joined in ---
+    photos_df = build_photo_table(photos, df)
+    photos_df.to_csv(photos_csv, index=False)
+    df.attrs["photos_csv"] = str(photos_csv)
+    logger.info("Photo table written to %s (%d photos)", photos_csv, len(photos_df))
 
-    photos_df = aggregate_to_photos(df)
-    photo_csv = output_csv.parent / output_csv.name.replace(".csv", "_per_photo.csv")
-    photos_df.to_csv(photo_csv, index=False)
-    logger.info("Per-photo summary written to %s (%d photos)", photo_csv, len(photos_df))
-
-    # Success — remove the partial sidecar now that final outputs are written.
-    try:
-        partial_csv.unlink(missing_ok=True)
-    except OSError:  # pragma: no cover - best-effort cleanup
-        logger.debug("Could not remove partial file %s", partial_csv)
+    # Success — remove the partial sidecars now that final outputs are written.
+    for path in (partial_csv, photos_partial):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:  # pragma: no cover - best-effort cleanup
+            logger.debug("Could not remove partial file %s", path)
 
     return df
+
+
+def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
+    """Join photo records with per-photo bird counts; blank photos get zeros."""
+    from humming_bird_detection.workflow.postprocessing import (
+        aggregate_to_photos,
+    )  # noqa: PLC0415
+
+    base = pd.DataFrame(photos, columns=_PHOTO_FIELDS)
+    base["filename"] = base["filename"].astype(str)
+    agg = aggregate_to_photos(birds)
+    meta_cols = ["date", "time", "temperature", "camera", "ocr_repairs"]
+    agg = agg.drop(columns=[c for c in meta_cols if c in agg.columns])
+    if not agg.empty:
+        agg["filename"] = agg["filename"].astype(str)
+    out = base.merge(agg, on="filename", how="left")
+    for col in ("num_total_birds", "num_hummingbirds", "num_other"):
+        if col not in out.columns:
+            out[col] = 0
+        out[col] = out[col].fillna(0).astype(int)
+    out["has_bird"] = out["num_total_birds"] > 0
+    out["has_hummingbird"] = out["num_hummingbirds"] > 0
+    for col in ("is_duplicate", "is_suspected_duplicate"):
+        if col in out.columns:
+            out[col] = out[col].astype("boolean").fillna(False).astype(bool)
+    out["datetime"] = _iso_datetime(out["date"], out["time"])
+    order = [
+        "filename",
+        "datetime",
+        "date",
+        "time",
+        "temperature",
+        "camera",
+        "status",
+        "has_bird",
+        "has_hummingbird",
+        "num_total_birds",
+        "num_hummingbirds",
+        "num_other",
+    ]
+    rest = [c for c in out.columns if c not in order]
+    return (
+        out[order + rest].sort_values("filename", kind="stable").reset_index(drop=True)
+    )
+
+
+def _iso_datetime(date: pd.Series, time_: pd.Series) -> pd.Series:
+    """'07 APR 2025' + '06:32 AM' -> '2025-04-07T06:32'; missing parts -> empty."""
+    joined = date.astype("string") + " " + time_.astype("string")
+    parsed = pd.to_datetime(joined, format="%d %b %Y %I:%M %p", errors="coerce")
+    return parsed.dt.strftime("%Y-%m-%dT%H:%M")

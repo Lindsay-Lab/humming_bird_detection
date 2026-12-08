@@ -13,23 +13,35 @@ All settings live in `data/interim/pipeline.yaml`. Values marked **TUNABLE** are
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `model` | str | `"yolo11n.pt"` | **TUNABLE.** YOLO checkpoint filename. Larger variants (`yolo11s.pt`, `yolo11m.pt`) are more accurate at the cost of speed. |
-| `model_dir` | str | `"models/YOLO"` | Directory containing the YOLO checkpoint, relative to project root. |
-| `bird_class_id` | int | `14` | COCO class index for "bird". Should not need changing unless using a custom YOLO model. |
-| `confidence_threshold` | float | `0.3` | **TUNABLE.** Minimum YOLO detection score. Lower values catch more birds (higher recall, lower precision). |
-| `slice_size` | int or `null` | `1280` | **TUNABLE.** SAHI tile size in pixels. Set to `null` to disable tiling (faster but may miss small subjects). **Runtime note:** tiling only runs as a fallback when the direct full-image pass finds nothing, so *blank* images bear the full tiling cost — 15–80 s each on CPU vs ~1 s with tiling disabled. The `--no-tiling` CLI flag overrides this to `null` per run. |
-| `overlap_ratio` | float | `0.2` | **TUNABLE.** Fractional overlap between adjacent SAHI tiles. Larger values reduce missed detections at tile boundaries. |
-| `nms_iou_threshold` | float | `0.5` | **TUNABLE.** IoU threshold for SAHI post-NMS tile merge. Lower values keep more boxes — reduce to ~0.3 if two nearby birds are incorrectly merged. |
+| `architecture` | str | `"yolo11m"` | **TUNABLE.** Released fine-tuned detector: `yolo11m` or `yolo11x`. Equally accurate on the test set; `yolo11x` takes twice the detection time. Ignored when `model` is set. |
+| `num_seeds` | int | `3` | **TUNABLE.** Number of seed models of `architecture` run on each photo (1–3, seeds 0, 1, 2 in order). Their boxes are merged by non-maximum suppression at `nms_iou_threshold`. More seeds find more birds and add a few false detections; see [the evaluation](detector-evaluation.md#choosing-the-architecture-and-the-number-of-seeds). |
+| `model` | str or `null` | `null` | Explicit detector weight file in `models/YOLO/`. When set, it replaces `architecture`/`num_seeds`, e.g. a COCO model (`yolo11x.pt`) with `bird_class_id: 14`. |
+| `model_dir` | str | `"models/YOLO"` | Directory of the detector weights, relative to the project root. |
+| `bird_class_id` | int | `0` | Class index of "bird": `0` for the released 1-class detector, `14` for COCO models. |
+| `confidence_threshold` | float | `0.2` | **TUNABLE.** Minimum detector confidence. With the released detector the results change little between 0.1 and 0.4 ([evaluation](detector-evaluation.md)). |
+| `imgsz` | int | `640` | Detector input size in pixels; the released detector was trained at 640. Larger values lowered recall on close birds. |
+| `slice_grid` | `[cols, rows]` or `null` | `null` | SAHI tiled fallback, run only when the whole-photo pass finds no bird. **Keep `null` with the released detector:** tiles cause many false detections on blank photos. `[3, 2]` helped COCO models find small, distant birds. The `--no-tiling` option forces `null`. |
+| `slice_size` | int or `null` | `null` | Legacy fixed tile size in pixels; ignored when `slice_grid` is set. |
+| `overlap_ratio` | float | `0.2` | Fractional overlap between adjacent SAHI tiles. |
+| `nms_iou_threshold` | float | `0.5` | IoU above which two boxes count as one bird, when merging boxes from adjacent SAHI tiles or from the seed models of an ensemble; ~0.3 if two nearby birds are merged. |
+| `device` | str | `"auto"` | **TUNABLE.** Torch device: `auto` (first available of CUDA, MPS, CPU), `cpu`, `cuda`, `cuda:N`, `mps`. An unavailable accelerator raises an error instead of falling back to CPU. |
+
+## `metadata`
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `ocr_all_photos` | bool | `true` | **TUNABLE.** Read date, time and camera from the metadata strip of every photo, blanks included, so the recording span of each camera (first to last photo) and days without birds are known. `false` reads it only on photos with birds; blank rows then have `status = ocr_skipped` and no timestamp. If the key is absent, it behaves as `false` (the behaviour before release v1). |
 
 ## `classifier`
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `model` | str | `"hummingbird_classifier.pt"` | Classifier checkpoint filename. |
+| `model` | str | `"hbd_hummingbird_classifier_v1.pt"` | Classifier weight file in `models/` (`hbd models download`). The pipeline stops if it is missing; it never runs an untrained classifier. |
 | `model_dir` | str | `"models"` | Directory containing the classifier checkpoint. |
 | `image_size` | int | `224` | Input size fed to EfficientNetV2-S. Do not change unless you retrain with a different input resolution. |
 | `hummingbird_label` | int | `1` | Numeric label assigned to positive (hummingbird) predictions. |
 | `confidence_threshold` | float | `0.5` | **TUNABLE.** Minimum sigmoid probability to classify as hummingbird. |
+| `device` | str | `"auto"` | **TUNABLE.** Torch device for the classifier; same values as `detector.device`. |
 
 ## `training`
 
@@ -49,7 +61,8 @@ Used by `scripts/train_classifier.py` and overridable via CLI flags.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `window_seconds` | int | `18` | **TUNABLE.** Records within this time window are considered duplicates of the same motion event. |
+| `window_seconds` | int | `18` | **TUNABLE.** Photos taken within this many seconds after the first photo of a burst, by the same camera, are flagged `is_duplicate`. Timestamps have minute precision, so any value under 60 means one visit per camera and minute. |
+| `split_by_hummingbird` | bool | `true` | Hummingbird photos form bursts only with other hummingbird photos, and other-bird photos only with each other, so a photo of another bird cannot absorb a hummingbird visit. `false` restores the older rule (any bird photo starts a burst). |
 
 ## `suspected_duplicates`
 

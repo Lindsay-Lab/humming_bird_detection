@@ -10,11 +10,13 @@ Automated detection and classification of hummingbirds in wildlife camera-trap i
 
 The pipeline processes batches of camera-trap JPEGs and outputs a structured CSV of bird observations. Each image is:
 1. **Cropped** — the camera metadata strip is separated from the clean image frame.
-2. **Detected** — YOLO finds bounding boxes around birds (direct full-image pass first, SAHI tiling fallback for small distant birds).
+2. **Detected** — three YOLO11m detectors, fine-tuned on labelled feeder-camera photos with different seeds, find a bounding box around each bird; their boxes are merged.
 3. **Classified** — an EfficientNetV2-S model labels each letterboxed crop as hummingbird or other.
 4. **Annotated** — date, time, temperature, and camera ID are extracted via OCR.
 
-> **Classifier performance** (best checkpoint, val set): accuracy **99.35%** · F1 **98.98%** · precision **98.65%** · recall **99.32%**
+> **Test-set performance** (163 held-out photos, release v1, default settings): **92 %** of hummingbird
+> photos found, **96 %** of hummingbird calls correct, 4 of 69 blank photos falsely flagged.
+> See the [model card](docs/reference/model-card.md) and [evaluation](docs/reference/detector-evaluation.md).
 
 ## Pipeline overview
 
@@ -72,21 +74,27 @@ The pipeline processes batches of camera-trap JPEGs and outputs a structured CSV
 ## Quick start
 
 ```bash
+git clone https://github.com/Lindsay-Lab/humming_bird_detection.git
+cd humming_bird_detection
 conda env create -f environment.yml
 conda activate humming_bird_detection
 pip install -e .
 
-python -c "
-from humming_bird_detection.config import load_config
-from humming_bird_detection.models.detector import build_detector
-from humming_bird_detection.models.classifier import build_classifier
-from humming_bird_detection.workflow.pipeline import process_directory
-
-cfg = load_config()
-# output defaults to reports/<folder_name>_<YYYYMMDD_HHMMSS>.csv
-process_directory('path/to/images', None, build_detector(cfg), build_classifier(cfg), cfg)
-"
+hbd models download                      # released weights, checksum-verified (~200 MB)
+hbd detect --input-dir path/to/photos --output-dir results/my_run --recursive
 ```
+
+`results/my_run/` then holds:
+
+| File | Content |
+|---|---|
+| `dashboard.html` | key figures, activity charts, per-camera statistics, review gallery (open in a browser) |
+| `photos.csv` | one row per photo, blanks included: date, time, camera, temperature, bird counts, flags |
+| `detections.csv` | one row per detected bird: box, detector confidence, P(hummingbird) |
+| `run.json` | software and model versions with checksums, settings, timing |
+
+Full datasets and clusters: [Run the pipeline](docs/how-to/run-pipeline.md).
+Every column: [Output reference](docs/reference/outputs.md).
 
 ## Documentation
 
@@ -120,3 +128,17 @@ docs/
     generate_doc_images.py  Generate documentation image assets
 data/interim/pipeline.yaml  Runtime configuration
 ```
+
+## Licence
+
+| Component | Licence |
+|---|---|
+| Code in this repository | MIT ([`LICENSE`](LICENSE)) |
+| Hummingbird classifier weights | MIT |
+| Bird detector weights (fine-tuned Ultralytics YOLO11) | AGPL-3.0 ([`LICENSES/AGPL-3.0.txt`](LICENSES/AGPL-3.0.txt)), as required for a derivative of Ultralytics' AGPL-3.0 weights |
+| Training labels (Roboflow) | CC BY 4.0 |
+
+The weights are attached to the GitHub release
+[`models-v1`](https://github.com/Lindsay-Lab/humming_bird_detection/releases/tag/models-v1)
+and fetched with `hbd models download`. Details in the
+[model card](docs/reference/model-card.md#licence).

@@ -269,7 +269,9 @@ def test_process_directory_removes_partial_on_success(
     _make_mock_image(img_dir / "a.jpg")
     output_csv = tmp_path / "out.csv"
 
-    mock_detector.detect.return_value = [Detection(bbox=(0, 0, 20, 20), confidence=0.8)]
+    mock_detector.detect.return_value = [
+        Detection(bbox=(0, 0, 20, 20), confidence=0.8)
+    ]
     mock_classifier.predict.return_value = [(1, 0.9)]
 
     p = _patched_meta()
@@ -311,7 +313,9 @@ def test_process_directory_resume_skips_processed(
         + "\n"
     )
 
-    mock_detector.detect.return_value = [Detection(bbox=(0, 0, 20, 20), confidence=0.7)]
+    mock_detector.detect.return_value = [
+        Detection(bbox=(0, 0, 20, 20), confidence=0.7)
+    ]
     mock_classifier.predict.return_value = [(1, 0.95)]
 
     p = _patched_meta()

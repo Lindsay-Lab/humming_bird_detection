@@ -6,21 +6,37 @@ image:
   input_extension: ".jpg"
 
 detector:
-  model: "yolo11n.pt"      # TUNABLE: yolo11s.pt / yolo11m.pt for more accuracy
+  architecture: "yolo11m"  # TUNABLE: released fine-tuned detector, yolo11m or yolo11x. Equal accuracy
+                           # in our test; yolo11m needs half the CPU time (docs/reference/detector-evaluation.md)
+  num_seeds: 3             # TUNABLE: 1-3 seed models run as an ensemble, boxes merged. 3 found 0.92 of
+                           # hummingbird photos vs 0.87 with 1, at ~3x the detection time
+  model: null              # explicit weight file in models/YOLO; overrides architecture/num_seeds
+                           # (e.g. "yolo11x.pt" COCO with bird_class_id 14)
   model_dir: "models/YOLO"
-  bird_class_id: 14        # COCO class index for "bird"
-  confidence_threshold: 0.3  # TUNABLE
-  slice_size: 1280         # TUNABLE: tile size in px for SAHI tiling; null to disable
+  bird_class_id: 0         # 0 for the 1-class fine-tuned detector; 14 for COCO models
+  confidence_threshold: 0.2  # TUNABLE: outcome changes little between 0.1 and 0.4
+  imgsz: 640               # YOLO input size; the detector was trained at 640
+  slice_grid: null         # SAHI fallback as [cols, rows] tiles; keep null with the fine-tuned
+                           # detector (tiles cause many false positives on blank photos).
+                           # [3, 2] helped COCO models with small, distant birds.
+  slice_size: null         # legacy: fixed tile size in px; ignored when slice_grid is set
   overlap_ratio: 0.2       # TUNABLE: fractional overlap between adjacent tiles
   nms_iou_threshold: 0.5   # TUNABLE: IoU threshold for SAHI post-NMS merge; lower values
                            # keep more boxes (safer when two birds are close together)
+  device: "auto"           # TUNABLE: auto (cuda > mps > cpu), cpu, cuda, cuda:0, mps
+
+metadata:
+  ocr_all_photos: true     # TUNABLE: OCR date/time/camera on blank photos too, so each camera's
+                           # recording span (first to last photo) is known; false skips OCR on
+                           # blanks (faster, but blank rows then lack timestamps)
 
 classifier:
-  model: "hummingbird_classifier.pt"
+  model: "hbd_hummingbird_classifier_v1.pt"  # released classifier (`hbd models download`)
   model_dir: "models"
   image_size: 224
   hummingbird_label: 1
   confidence_threshold: 0.5  # TUNABLE
+  device: "auto"           # TUNABLE: auto (cuda > mps > cpu), cpu, cuda, cuda:0, mps
 
 training:
   base_model: "efficientnet_v2_s"  # TUNABLE: efficientnet_v2_m, resnet50
@@ -32,7 +48,9 @@ training:
   early_stopping_patience: 5
 
 deduplication:
-  window_seconds: 18       # records <= this many seconds apart are duplicates
+  window_seconds: 18       # records <= this many seconds after a burst's first photo are duplicates;
+                           # with minute timestamps, < 60 means one visit per camera-minute
+  split_by_hummingbird: true  # hummingbird photos form bursts only with hummingbird photos
 
 suspected_duplicates:
   window_seconds: 60       # TUNABLE: group photos within this many seconds;

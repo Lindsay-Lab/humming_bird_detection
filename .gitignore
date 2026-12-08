@@ -13,11 +13,13 @@ reports/**
 !reports/figures/
 !reports/.gitkeep
 !reports/figures/.gitkeep
+manuscript/
 
 # Model weights (large binaries — download or train locally)
 /models/**/*.pt
 /models/**/*.pth
 /models/**/*.onnx
+/models/YOLO/runs/
 
 # IDE and agent-specific
 .vscode/
@@ -37,6 +39,7 @@ models/wandb-screenshot*.png
 
 # Output tables
 *.csv
+!data/interim/test_data_labels.csv
 
 # Mac OS-specific storage files
 .DS_Store
@@ -212,3 +215,4 @@ cython_debug/
 .lore.md
 *.project
 /output/
+*.crdownload

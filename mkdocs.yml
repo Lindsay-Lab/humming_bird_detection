@@ -69,9 +69,11 @@ nav:
   - Tutorials:
       - Getting Started: tutorials/getting-started.md
   - How-to Guides:
-      - Run the pipeline: how-to/run-pipeline.md
+      - Run the pipeline on a full dataset: how-to/run-pipeline.md
+      - Read the results: how-to/read-results.md
       - Fine-tune the classifier: how-to/fine-tune-classifier.md
       - Prepare training data: how-to/prepare-training-data.md
+      - Release new model weights: how-to/release-models.md
   - Training Reports:
       - Overview: training-reports/index.md
       - 20260430_193523: training-reports/hummingbird_classifier_20260430_193523.md
@@ -79,5 +81,8 @@ nav:
       - Pipeline architecture: explanation/architecture.md
       - Design decisions: explanation/design-decisions.md
   - Reference:
+      - Output files: reference/outputs.md
+      - Model card: reference/model-card.md
+      - Detector evaluation: reference/detector-evaluation.md
       - Configuration file: reference/config.md
       - Python API: reference/api.md

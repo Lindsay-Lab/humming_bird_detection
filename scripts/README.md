@@ -12,6 +12,7 @@ Scripts for preparing training data and fine-tuning the EfficientNetV2-S humming
 | `train_classifier.py` | Fine-tune the classifier (standalone or launched by SLURM). |
 | `train_classifier.slurm` | Submit a single training run to Slurm. |
 | `train_classifier_seed_sweep.slurm` | Submit a seed sweep (10 seeds, array job) to Slurm. |
+| `test_pipeline.slurm` | Run the full detection pipeline over a directory of photos on Slurm. |
 
 ---
 
@@ -229,6 +230,94 @@ Copy or symlink the best checkpoint to the expected path:
 ```bash
 cp models/hummingbird_classifier_YYYYMMDD_HHMMSS.pt models/hummingbird_classifier.pt
 ```
+
+---
+
+## Step 4 — Run the pipeline on a test set
+
+`test_pipeline.slurm` runs `hbd detect` over `data/raw/test_data` and writes the
+observation CSVs, a JSON summary, and plots to `output/test_data_run/`.
+
+### Prerequisites on the cluster
+
+The first three items arrive with the rsynced project directory. The EasyOCR
+cache lives in `$HOME`, outside the project:
+
+| Item | Path | Size |
+|------|------|------|
+| Test images | `data/raw/test_data/*.JPG` | 1.3 GB (163 files) |
+| Detector weights | `models/YOLO/yolo11n.pt` | 5.6 MB |
+| Classifier weights | `models/hummingbird_classifier.pt` | 82 MB |
+| EasyOCR weights | `~/.EasyOCR/model/` (in `$HOME`, downloaded on first use) | ~100 MB |
+
+Populate the EasyOCR cache once on a login node, where there is internet:
+
+```bash
+python -c "import easyocr; easyocr.Reader(['en'], gpu=False)"
+```
+
+A missing classifier checkpoint is only a WARNING inside the library — the run
+then classifies crops with an untrained head and still writes a CSV. The
+preflight block in `test_pipeline.slurm` checks all four items, plus that the
+allocated GPU will actually be used, and aborts before processing any image. Detection runs in the same `hbd` env as training;
+if the env predates the CLI, reinstall the package in the overlay with
+`pip install -e /scratch/rg5022/Humming_Bird_Detection`.
+
+### Submit
+
+```bash
+sbatch scripts/test_pipeline.slurm
+```
+
+Detection is dominated by the SAHI tiled fallback on blank photos: ~21 s each
+on CPU, ~55 min for the whole set. `detector.device` and `classifier.device`
+(default `auto`) put YOLO, SAHI and the classifier on the allocated GPU;
+EasyOCR stays on CPU. Set `detector.slice_size: null` in the config (or pass
+`--no-tiling`) for a ~10× faster run that may miss small, distant birds.
+
+### Outputs and logs
+
+```
+output/test_data_run/observations.csv            one row per detected bird
+output/test_data_run/observations_per_photo.csv  one row per photo with birds
+output/test_data_run/summary.json                machine-readable summary
+output/test_data_run/plots/                      confidence / activity figures
+logs/test_pipeline_<jobid>.log                   report and file paths (stdout)
+logs/test_pipeline_<jobid>.err                   pipeline logs (stderr)
+```
+
+`output/` is gitignored — copy results back explicitly.
+
+### Resume an interrupted run
+
+Records are appended to `observations.partial.csv` as each image finishes. If
+the job hits the walltime, append `--resume` to the `hbd detect` line and
+resubmit; completed images are skipped. The sidecar is deleted on success.
+
+---
+
+## Detector fine-tuning (1-class bird detector)
+
+Design and status: `SPECS.md` (F6–F8).  Four steps, all on the cluster:
+
+| Step | Where | Command |
+|---|---|---|
+| 1. Download Roboflow v4 (27 GB) | login node | `python3 scripts/fetch_roboflow_labels.py --workspace humming-bird-detection --project label-birdfeeder-camera-observations --version 4 --format yolov11 --out data/raw/roboflow_v4 --full-zip data/raw/roboflow_v4.zip`, then `unzip -q data/raw/roboflow_v4.zip -d data/raw/roboflow_v4` |
+| 2. Cache Ultralytics assets | login node | inside the container: `python -c "from ultralytics.utils.checks import check_font; check_font('Arial.ttf'); from ultralytics import YOLO; from ultralytics.utils import WEIGHTS_DIR; YOLO(WEIGHTS_DIR / 'yolo26n.pt')"` |
+| 3. Build the dataset | CPU job | `sbatch scripts/prepare_detection_data.slurm` → `data/processed/detection_v4/` |
+| 4. Train | GPU array | `sbatch scripts/train_detector.slurm` → 6 runs (yolo11m, yolo11x × seeds 0–2) |
+
+The download resumes when rerun after an interruption.  Step 2 matters only if
+compute nodes are offline: Ultralytics fetches a font for its plots and
+`yolo26n.pt` for its AMP check.  The COCO starting weights
+(`models/YOLO/yolo11m.pt`, `yolo11x.pt`) arrive with the rsync.
+
+Each run writes `models/YOLO/bird_detector_<model>_s<seed>_<stamp>.pt` and a
+`_metadata.json` (dataset manifest hash, seeds, git commit, val precision,
+recall, mAP).  To use one in the pipeline set `detector.model` to the file and
+`detector.bird_class_id: 0`.  Run directories with curves and plots:
+`models/YOLO/runs/detect/hummingbird-detector/`.  wandb project:
+`hummingbird-detector`, when `~/.wandb_api_key` exists.
 
 ---
 

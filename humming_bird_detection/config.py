@@ -16,7 +16,7 @@ _DEFAULT_CONFIG_PATH = _project_paths.data.interim / "pipeline.yaml"
 # Minimum required structure of a valid pipeline config.
 _REQUIRED_KEYS: dict[str, set[str]] = {
     "image": {"margin_px"},
-    "detector": {"model", "bird_class_id", "confidence_threshold"},
+    "detector": {"bird_class_id", "confidence_threshold"},
     "classifier": {"model", "image_size", "confidence_threshold"},
     "preprocessing": {"pad_fraction"},
 }
@@ -38,6 +38,46 @@ def _validate_config(cfg: dict) -> None:
                 )
 
 
+def _validate_detector(cfg: dict) -> None:
+    det = cfg["detector"]
+    if not det.get("model") and not det.get("architecture"):
+        raise KeyError(
+            "Pipeline config needs detector.architecture (released fine-tuned detector, "
+            "e.g. yolo11m) or detector.model (an explicit weight file)."
+        )
+    n = det.get("num_seeds", 1)
+    if not isinstance(n, int) or n < 1:
+        raise ValueError(f"detector.num_seeds must be a positive integer, got {n!r}")
+
+
+def resolve_device(requested: str | None = None) -> str:
+    """Return the torch device string to run on, resolving ``"auto"``.
+
+    ``None`` and ``"auto"`` pick the first available of CUDA, MPS, CPU.  An
+    explicitly requested accelerator that is unavailable raises ``ValueError``
+    rather than silently falling back to a much slower CPU run.
+    """
+    import torch  # noqa: PLC0415 - keep config loading free of a torch import
+
+    device = "auto" if requested is None else str(requested).lower()
+    if device == "auto":
+        if torch.cuda.is_available():
+            return "cuda"
+        if torch.backends.mps.is_available():
+            return "mps"
+        return "cpu"
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        raise ValueError(
+            f"Config requests device '{requested}' but CUDA is not available. "
+            "Use device: auto or cpu, or check the GPU allocation."
+        )
+    if device == "mps" and not torch.backends.mps.is_available():
+        raise ValueError(
+            f"Config requests device '{requested}' but MPS is not available."
+        )
+    return device
+
+
 def load_config(path: str | Path | None = None) -> dict:
     """Load pipeline.yaml and return its contents as a plain dict."""
     resolved = Path(path) if path is not None else _DEFAULT_CONFIG_PATH
@@ -50,5 +90,6 @@ def load_config(path: str | Path | None = None) -> dict:
     with resolved.open() as fh:
         cfg = yaml.load(fh)
     _validate_config(cfg)
+    _validate_detector(cfg)
     logger.debug("Loaded config from %s", resolved)
     return dict(cfg)

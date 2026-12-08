@@ -65,7 +65,7 @@ Each detected bounding box is cropped from the image and resized to 224 × 224 f
 
 A two-stage design (detect then classify) is more robust than a single-stage hummingbird detector for this dataset because:
 
-- YOLO11n pre-trained on COCO already detects birds reliably with no fine-tuning.
+- A single-class bird detector (YOLO11m, fine-tuned on feeder-camera photos) can be trained on all labelled birds, whatever the species.
 - The binary classifier can be re-trained quickly on a small, domain-specific dataset without affecting detection quality.
 - Separating the stages makes evaluation and debugging easier — detection failures and classification failures have different diagnostics.
 

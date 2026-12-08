@@ -1,4 +1,5 @@
 """Smoketest the full pipeline on data/raw/13_WSCT0033.JPG."""
+
 import logging
 import sys
 
@@ -37,6 +38,7 @@ else:
 
 # Check per-photo CSV
 import pandas as pd
+
 photo_csv = "reports/smoketest_detections_per_photo.csv"
 try:
     pdf = pd.read_csv(photo_csv)

@@ -1,136 +1,124 @@
 # Getting started
 
-This tutorial walks you from a fresh install to a processed observation CSV. By the end you will have run the full pipeline on a small set of camera images and understand what each step produces.
+This tutorial takes you from a fresh computer to a finished run on a folder
+of camera-trap photos, with tables and a dashboard. It takes about 20 minutes,
+most of which is waiting for downloads.
 
-## Prerequisites
+You need:
 
-- [Miniforge](https://github.com/conda-forge/miniforge) or Anaconda installed
-- Camera-trap JPEG images with a metadata strip at the bottom (see [architecture](../explanation/architecture.md))
-- A trained classifier checkpoint (`models/hummingbird_classifier.pt`), or use the ImageNet backbone for a first test run
+- a computer with Linux, macOS or Windows (WSL), 8 GB RAM and ~5 GB free disk;
+  a GPU is optional;
+- [Miniforge](https://github.com/conda-forge/miniforge) (or Anaconda) and `git`;
+- photos from the Wingscapes feeder cameras (JPEG, with the black metadata
+  strip at the bottom).
 
----
-
-## 1. Install the package
+## 1. Install
 
 ```bash
-git clone https://github.com/rgutzen/Humming_Bird_Detection
-cd Humming_Bird_Detection
+git clone https://github.com/Lindsay-Lab/humming_bird_detection.git
+cd humming_bird_detection
 
 conda env create -f environment.yml
 conda activate humming_bird_detection
 pip install -e .
 ```
 
-Verify the install:
+Check that the command-line tool works:
 
 ```bash
-python -c "import humming_bird_detection; print('OK')"
+hbd --help
 ```
 
----
+## 2. Download the models
 
-## 2. Download the YOLO checkpoint
-
-The pipeline uses YOLO11n pre-trained on COCO. Place the weight file at `models/YOLO/yolo11n.pt`:
+The models are not part of the code repository. Fetch them once:
 
 ```bash
-mkdir -p models/YOLO
-# download from https://github.com/ultralytics/assets/releases
-wget -O models/YOLO/yolo11n.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt
+hbd models download
 ```
 
----
+This downloads the four files the default settings use, about 200 MB: three
+bird detectors and the hummingbird classifier. It checks their SHA-256
+checksums and puts them into `models/`. The files come from the project's
+GitHub release. Confirm with:
 
-## 3. Check the configuration
-
-Open `data/interim/pipeline.yaml`. The defaults work out of the box; the only value you might need to change is `image.margin_px` — set it to the pixel height of your camera's metadata strip.
-
-```yaml
-image:
-  margin_px: 272   # adjust to your camera model
+```bash
+hbd models check
 ```
 
----
-
-## 4. Run the pipeline
-
-```python
-from humming_bird_detection.config import load_config
-from humming_bird_detection.models.detector import build_detector
-from humming_bird_detection.models.classifier import build_classifier
-from humming_bird_detection.workflow.pipeline import process_directory
-
-cfg = load_config()
-detector   = build_detector(cfg)
-classifier = build_classifier(cfg)
-
-df = process_directory(
-    input_dir="path/to/your/images",
-    output_csv="output/observations.csv",
-    detector=detector,
-    classifier=classifier,
-    cfg=cfg,
-)
-print(df.head())
+```
+Release v1  (* = used by the configuration)
+* ok       detector   …/models/YOLO/hbd_bird_detector_v1_yolo11m_s0.pt
+* ok       detector   …/models/YOLO/hbd_bird_detector_v1_yolo11m_s1.pt
+* ok       detector   …/models/YOLO/hbd_bird_detector_v1_yolo11m_s2.pt
+  missing  detector   …/models/YOLO/hbd_bird_detector_v1_yolo11x_s0.pt
+  …
+* ok       classifier …/models/hbd_hummingbird_classifier_v1.pt
 ```
 
----
+Lines without `*` are optional detectors the default settings do not use.
 
-## 5. Inspect the output
+If the download stops, run the command again; it continues where it stopped.
+If your institution provides a copy of the model files (e.g. on a cluster
+file system), point to it: `export HBD_MODELS_URL=/path/to/model/files`.
+What the models are and how well they work is described in the
+[model card](../reference/model-card.md).
 
-The pipeline produces two CSVs in your output directory:
+## 3. Process a folder of photos
 
-- **`observations.csv`** — one row per detected bird. Includes `filename`, `date`, `time`, `camera`, `is_hummingbird`, `classification_confidence`, `detection_confidence`, `is_duplicate`, `is_suspected_duplicate`, and `bbox_x1`/`y1`/`x2`/`y2` (bounding box in original-image pixels).
-- **`observations_per_photo.csv`** — one row per photo. Aggregates bird counts (`num_hummingbirds`, `num_other`), confidence statistics, and duplicate flags.
-
-The bird-level CSV has these columns:
-
-| column | description |
-|--------|-------------|
-| `filename` | source image filename |
-| `date`, `time` | from camera OCR |
-| `temperature` | temperature (F) from OCR |
-| `camera` | camera ID from OCR |
-| `bird_index` | index of this bird within the photo |
-| `bbox_x1/y1/x2/y2` | bounding box in original-image pixels |
-| `is_hummingbird` | `True` = hummingbird, `False` = other bird |
-| `classification_confidence` | P(hummingbird) — NOT general certainty (see note below) |
-| `detection_confidence` | YOLO confidence (0–1) |
-| `is_duplicate` | motion-event duplicate flag |
-| `is_suspected_duplicate` | composition-based duplicate flag |
-
-!!! note "classification_confidence is not certainty"
-    The value stored is the sigmoid probability of the *hummingbird* class — it
-    is high for hummingbirds (~0.9+) and **low** for other birds (~0.0001).
-    The analysis report includes a separate **classifier certainty** metric
-    that folds this to 1.0 = "fully certain about the assigned label" for
-    both classes. Do not average `classification_confidence` across mixed classes.
-
-Example output:
-
-| filename | date | time | camera | bird_index | bbox_x1 | ... | is_hummingbird | classification_confidence | detection_confidence |
-|---|---|---|---|---|---|---|---|---|---|---|
-| WSCT0033_001.JPG | 07 APR 2025 | 07:14 AM | CAMERA 3 | 0 | 240 | ... | True | 0.93 | 0.87 |
-| WSCT0033_002.JPG | 07 APR 2025 | 07:14 AM | CAMERA 3 | 0 | 180 | ... | False | 0.08 | 0.72 |
-
-The classifier distinguishes hummingbirds from other bird species visiting the feeder:
-
-![Classifier input examples](../assets/images/classification_examples.png)
-
-## 6. Generate an analysis report
-
-```python
-from humming_bird_detection.workflow.analysis import generate_report
-
-print(generate_report(df, cfg))
+```bash
+hbd detect --input-dir path/to/photos --output-dir results/first_run
 ```
 
-This prints a comprehensive terminal report covering camera efficiency (blanks vs birds), per-camera breakdowns, hourly and daily activity distributions, confidence statistics, and duplicate analysis.
+A progress bar shows the estimated time remaining. On a laptop CPU, expect
+about one second per photo. For example, the 163 test photos took 3 minutes.
 
----
+Useful options:
+
+| Option | Effect |
+|---|---|
+| `--recursive` | also process photos in sub-folders (e.g. one folder per memory card) |
+| `--resume` | after an interruption, continue instead of starting over |
+| `--no-report` | do not print the text summary at the end |
+
+## 4. Look at the results
+
+Open `results/first_run/dashboard.html` in a web browser. It shows:
+
+- key figures: photos, photos with birds, photos with hummingbirds, visits;
+- activity per day and per hour of the day;
+- results per camera;
+- detection quality;
+- a gallery of crops to check by eye.
+
+[Read the results](../how-to/read-results.md) explains each part.
+
+For your own analysis, use the tables:
+
+- `photos.csv`: one row per photo, including photos without birds, with
+  date, time, camera, temperature and bird counts.
+- `detections.csv`: one row per detected bird, with its box and the
+  hummingbird probability.
+
+Every column is described in the [output reference](../reference/outputs.md).
+`run.json` records which software, models and settings produced the results.
+Keep it with the tables.
+
+## 5. Check a sample
+
+Before you use the numbers, open the dashboard's **Review** section and look
+at the crops:
+
+- **Uncertain classifications:** the classifier could not decide.
+- **Lowest detection confidence:** the most likely false detections, such as
+  shadows, leaves or people.
+
+If many of them are wrong for your photos, read the model card's limitations
+and [Read the results](../how-to/read-results.md#choosing-thresholds) before
+changing settings.
 
 ## Next steps
 
-- **Improve accuracy**: fine-tune the classifier on your own images — see [Fine-tune the classifier](../how-to/fine-tune-classifier.md).
-- **Tune detection**: adjust `detector.confidence_threshold` and `detector.slice_size` — see [Configuration reference](../reference/config.md).
-- **Understand the design**: see [Pipeline architecture](../explanation/architecture.md).
+- Process a whole season on a computing cluster:
+  [Run the pipeline](../how-to/run-pipeline.md).
+- Change settings: [Configuration reference](../reference/config.md).

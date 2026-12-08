@@ -282,9 +282,7 @@ def test_suspected_dup_four_keep_two():
 def test_suspected_dup_seven_keep_three():
     """7 photos same minute/composition → keep 3, flag 4 (ceil(7/3)=3)."""
     fnames = [f"{chr(97 + i)}.jpg" for i in range(7)]
-    df = _make_df(
-        [_row(f, "06:30 AM", camera="CAMERA 1") for f in fnames]
-    )
+    df = _make_df([_row(f, "06:30 AM", camera="CAMERA 1") for f in fnames])
     result = flag_suspected_duplicates(df, window_seconds=60)
     n_suspected = result.drop_duplicates("filename")["is_suspected_duplicate"].sum()
     assert n_suspected == 4
@@ -431,6 +429,11 @@ def test_aggregate_to_photos_basic():
     assert a["has_hummingbird"] == True
     assert a["mean_detection_conf"] == pytest.approx(0.80)
     assert a["max_detection_conf"] == pytest.approx(0.85)
+    # Certainty folds the "other" prediction (1 - 0.45), so it is not the mean
+    # of raw P(hummingbird) (0.685): (0.92 + 0.55) / 2.
+    assert a["mean_classifier_certainty"] == pytest.approx(0.735)
+    assert a["max_classifier_certainty"] == pytest.approx(0.92)
+    assert "mean_classification_conf" not in result.columns
 
     b = result[result["filename"] == "b.jpg"].iloc[0]
     assert b["num_total_birds"] == 1
@@ -481,3 +484,56 @@ def test_aggregate_to_photos_empty():
     result = aggregate_to_photos(df)
     assert len(result) == 0
     assert "num_total_birds" in result.columns
+
+
+def test_flag_duplicates_is_per_camera():
+    """Photos from two cameras in the same minute are two sightings, not one."""
+    from humming_bird_detection.workflow.postprocessing import flag_duplicates
+
+    df = pd.DataFrame(
+        [
+            {
+                "filename": "a.jpg",
+                "date": "07 APR 2025",
+                "time": "06:32 AM",
+                "camera": "CAMERA 3",
+            },
+            {
+                "filename": "b.jpg",
+                "date": "07 APR 2025",
+                "time": "06:32 AM",
+                "camera": "CAMERA 5",
+            },
+            {
+                "filename": "c.jpg",
+                "date": "07 APR 2025",
+                "time": "06:32 AM",
+                "camera": "CAMERA 3",
+            },
+        ]
+    )
+    out = flag_duplicates(df, window_seconds=18).set_index("filename")["is_duplicate"]
+    assert out.to_dict() == {"a.jpg": False, "b.jpg": False, "c.jpg": True}
+
+
+def test_flag_duplicates_splits_hummingbird_from_other_photos():
+    """A hummingbird photo after a bananaquit photo in the same minute is its own visit (Q1)."""
+    from humming_bird_detection.workflow.postprocessing import flag_duplicates
+
+    rows = [("bq.jpg", False), ("hb1.jpg", True), ("hb2.jpg", True)]
+    df = pd.DataFrame(
+        [
+            {
+                "filename": f,
+                "date": "23 JAN 2024",
+                "time": "02:28 PM",
+                "camera": "CAMERA 3",
+                "is_hummingbird": hb,
+            }
+            for f, hb in rows
+        ]
+    )
+    out = flag_duplicates(df, 18).set_index("filename")["is_duplicate"].to_dict()
+    assert out == {"bq.jpg": False, "hb1.jpg": False, "hb2.jpg": True}
+    legacy = flag_duplicates(df, 18, split_by_hummingbird=False)
+    assert legacy.set_index("filename")["is_duplicate"].to_dict()["hb1.jpg"] is True

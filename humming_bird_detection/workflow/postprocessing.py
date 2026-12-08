@@ -22,6 +22,8 @@ from datetime import datetime
 
 import pandas as pd
 
+from humming_bird_detection.utils.utils import classifier_certainty
+
 logger = logging.getLogger(__name__)
 
 PostProcessor = Callable[[pd.DataFrame], pd.DataFrame]
@@ -43,11 +45,18 @@ def _parse_datetime(date: str | None, time: str | None) -> datetime | None:
         return None
 
 
-def flag_duplicates(df: pd.DataFrame, window_seconds: float) -> pd.DataFrame:
+def flag_duplicates(
+    df: pd.DataFrame, window_seconds: float, split_by_hummingbird: bool = True
+) -> pd.DataFrame:
     """Add an ``is_duplicate`` column to a detections DataFrame.
 
     A detection row is flagged as a duplicate when its image was captured
-    within *window_seconds* of the most recent non-duplicate image.  All rows
+    within *window_seconds* of the most recent non-duplicate image from the
+    same camera (cameras are de-duplicated independently).  With
+    *split_by_hummingbird* (default), photos with a hummingbird are compared
+    only with other hummingbird photos, and photos with other birds only with
+    each other, so a bananaquit photo cannot absorb the hummingbird visit that
+    follows it.  All rows
     belonging to the same image file (same ``filename``) receive the same flag.
 
     Successive images are ordered by (parsed_datetime, filename); the filename
@@ -77,25 +86,46 @@ def flag_duplicates(df: pd.DataFrame, window_seconds: float) -> pd.DataFrame:
 
     # Build a per-filename lookup: (parsed_datetime, filename) → is_duplicate
     # Use the first occurrence of each filename to read its date/time.
-    first_rows = df.drop_duplicates(subset="filename")[["filename", "date", "time"]]
+    # Cameras are de-duplicated independently: two cameras photographing
+    # within the window are two sightings, not one.
+    cols = ["filename", "date", "time"] + (
+        ["camera"] if "camera" in df.columns else []
+    )
+    first_rows = df.drop_duplicates(subset="filename")[cols]
+    photo_has_hb: dict[str, bool] = {}
+    if split_by_hummingbird and "is_hummingbird" in df.columns:
+        photo_has_hb = (
+            df.assign(_hb=df["is_hummingbird"].astype(bool))
+            .groupby("filename")["_hb"]
+            .any()
+            .to_dict()
+        )
 
-    records: list[tuple[datetime | None, str]] = []
+    # Group key: camera, plus the photo's class when splitting by hummingbird.
+    records: list[tuple[str, datetime | None, str]] = []
     for _, row in first_rows.iterrows():
         dt = _parse_datetime(row["date"], row["time"])
-        records.append((dt, row["filename"]))
+        cam = row.get("camera")
+        key = "" if pd.isna(cam) else str(cam)
+        if photo_has_hb:
+            key += "|hummingbird" if photo_has_hb.get(row["filename"]) else "|other"
+        records.append((key, dt, row["filename"]))
 
     # Sort by (datetime, filename); place unparseable timestamps last so they
     # do not erroneously "anchor" the deduplication chain.
-    def _sort_key(item: tuple[datetime | None, str]):
-        dt, fname = item
-        return (dt is None, dt or datetime.min, fname)
+    def _sort_key(item: tuple[str, datetime | None, str]):
+        cam, dt, fname = item
+        return (cam, dt is None, dt or datetime.min, fname)
 
     records.sort(key=_sort_key)
 
     is_dup: dict[str, bool] = {}
     last_reference_dt: datetime | None = None
+    current_cam: str | None = None
 
-    for dt, fname in records:
+    for cam, dt, fname in records:
+        if cam != current_cam:
+            current_cam, last_reference_dt = cam, None
         if dt is None:
             # Cannot determine position in time → not a duplicate, skip chain
             is_dup[fname] = False
@@ -203,14 +233,16 @@ def flag_suspected_duplicates(
         keep_n = max(1, math.ceil(n / 3))
         # Keep the first `keep_n` photos (sorted by datetime then filename for
         # deterministic tie-breaking); flag the rest.
-        sorted_fnames = group.sort_values(
-            ["_dt", "filename"], na_position="last"
-        )["filename"].tolist()
+        sorted_fnames = group.sort_values(["_dt", "filename"], na_position="last")[
+            "filename"
+        ].tolist()
         for i, fname in enumerate(sorted_fnames):
             is_suspected[fname] = i >= keep_n
 
     result = df.copy()
-    result["is_suspected_duplicate"] = result["filename"].map(is_suspected).fillna(False)
+    result["is_suspected_duplicate"] = (
+        result["filename"].map(is_suspected).fillna(False)
+    )
     n_sus = int(result["is_suspected_duplicate"].sum())
     logger.info(
         "Suspected-duplicate flagging (window=%.0fs, ceil(N/3) rule): "
@@ -228,12 +260,16 @@ def aggregate_to_photos(df: pd.DataFrame) -> pd.DataFrame:
     The returned DataFrame has columns:
 
     - ``filename``, ``date``, ``time``, ``temperature``, ``camera``
-      (taken from the first row of each photo).
+      (taken from the first row of each photo), plus ``ocr_repairs`` when the
+      bird-level table carries it.
     - ``num_total_birds``, ``num_hummingbirds``, ``num_other``
       (counts per photo).
-    - ``mean_detection_conf``, ``max_detection_conf``,
-      ``mean_classification_conf``, ``max_classification_conf``
-      (aggregated confidence values).
+    - ``mean_detection_conf``, ``max_detection_conf`` (aggregated YOLO
+      confidence).
+    - ``mean_classifier_certainty``, ``max_classifier_certainty`` (aggregated
+      confidence in the *predicted* class).  The raw
+      ``classification_confidence`` is P(hummingbird), which is inversely coded
+      for "other" birds, so it is not aggregated to photo level.
     - ``has_hummingbird`` — True if at least one bird in the photo was
       classified as a hummingbird.
     - ``is_duplicate``, ``is_suspected_duplicate`` — propagated from
@@ -262,8 +298,8 @@ def aggregate_to_photos(df: pd.DataFrame) -> pd.DataFrame:
                 "num_other",
                 "mean_detection_conf",
                 "max_detection_conf",
-                "mean_classification_conf",
-                "max_classification_conf",
+                "mean_classifier_certainty",
+                "max_classifier_certainty",
                 "has_hummingbird",
             ]
         )
@@ -280,12 +316,17 @@ def aggregate_to_photos(df: pd.DataFrame) -> pd.DataFrame:
         "has_hummingbird": ("is_hummingbird", lambda x: (x == 1).any()),
         "mean_detection_conf": ("detection_confidence", "mean"),
         "max_detection_conf": ("detection_confidence", "max"),
-        "mean_classification_conf": ("classification_confidence", "mean"),
-        "max_classification_conf": ("classification_confidence", "max"),
     }
+    # Aggregate certainty, not raw P(hummingbird): the raw value is inversely
+    # coded for "other" birds, so a photo-level mean over mixed classes would
+    # not be a quality measure.
+    if "classification_confidence" in df.columns:
+        df = df.assign(_certainty=classifier_certainty(df))
+        agg_kwargs["mean_classifier_certainty"] = ("_certainty", "mean")
+        agg_kwargs["max_classifier_certainty"] = ("_certainty", "max")
 
     # Propagate duplicate flags if present.
-    for col in ["is_duplicate", "is_suspected_duplicate"]:
+    for col in ["is_duplicate", "is_suspected_duplicate", "ocr_repairs"]:
         if col in df.columns:
             agg_kwargs[col] = (col, "first")
 
@@ -327,7 +368,8 @@ def build_postprocessors(cfg: dict) -> list[PostProcessor]:
 
     if "deduplication" in cfg:
         window = float(cfg["deduplication"]["window_seconds"])
-        processors.append(lambda df, w=window: flag_duplicates(df, w))
+        split = bool(cfg["deduplication"].get("split_by_hummingbird", True))
+        processors.append(lambda df, w=window, s=split: flag_duplicates(df, w, s))
 
     if "suspected_duplicates" in cfg:
         window = float(cfg["suspected_duplicates"].get("window_seconds", 60))

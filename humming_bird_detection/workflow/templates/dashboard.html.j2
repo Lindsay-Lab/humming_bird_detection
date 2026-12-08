@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hummingbird detection: {{ run_name }}</title>
+<style>
+  :root { --bg: #fffff8; --text: #111; --text2: #666; --text3: #999; --rule: #ddd;
+          --accent: #e41a1c; --warn: #b35806; }
+  * { box-sizing: border-box; }
+  body { font-family: Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif;
+         margin: 0; color: var(--text); background: var(--bg); line-height: 1.5; }
+  header, nav, main { max-width: 1040px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+  header { padding-top: 28px; padding-bottom: 6px; }
+  h1 { font-weight: normal; font-size: 1.7rem; margin: 0 0 4px; }
+  header .meta { color: var(--text2); }
+  nav { position: sticky; top: 0; background: var(--bg); border-bottom: 1px solid var(--rule);
+        padding-top: 8px; padding-bottom: 8px; font-size: .92rem; z-index: 2; }
+  nav a { margin-right: 18px; color: var(--text2); text-decoration: none; }
+  nav a:hover, nav a:focus { color: var(--text); text-decoration: underline; }
+  section { padding: 22px 0 10px; border-bottom: 1px solid var(--rule); }
+  h2 { font-weight: normal; font-size: 1.3rem; margin: 0 0 2px; }
+  h3 { font-weight: normal; font-style: italic; font-size: 1.05rem; margin: 18px 0 4px; }
+  .finding { font-size: 1.05rem; margin: 2px 0 8px; }
+  .note { color: var(--text2); font-size: .9rem; max-width: 46em; }
+  .figures { display: flex; flex-wrap: wrap; gap: 26px 40px; margin: 14px 0 8px; }
+  .figure { flex: 1 1 140px; }
+  .figure .v { font-size: 2rem; font-variant-numeric: oldstyle-nums; }
+  .figure .v.hb { color: var(--accent); }
+  .figure .v.warn { color: var(--warn); }
+  .figure .l { color: var(--text2); font-size: .88rem; }
+  img.fig { max-width: 100%; height: auto; display: block; margin: 8px 0; }
+  table { border-collapse: collapse; font-size: .9rem; margin: 10px 0; }
+  th, td { padding: 4px 12px 4px 0; text-align: right; font-variant-numeric: oldstyle-nums tabular-nums; }
+  th { font-weight: normal; color: var(--text2); border-bottom: 1px solid var(--text3); }
+  th:first-child, td:first-child { text-align: left; }
+  td { white-space: nowrap; }
+  tr.rule td { border-top: 1px solid var(--rule); }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+  .tile { font-size: .8rem; color: var(--text2); }
+  .tile img { width: 100%; height: 140px; object-fit: contain; background: #222; display: block; }
+  .tile .noimg { height: 140px; display: flex; align-items: center; justify-content: center;
+                 background: #eee; }
+  .tile .lab { color: var(--text); }
+  .tile .lab.hummingbird { color: var(--accent); }
+  details summary { cursor: pointer; color: var(--text2); margin: 8px 0; }
+  pre { background: #f4f2e8; padding: 10px; overflow-x: auto; font-size: .78rem; }
+  code { font-size: .88em; }
+  @media (max-width: 600px) { header, nav, main { padding-left: 14px; padding-right: 14px; }
+    .figure .v { font-size: 1.5rem; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hummingbird detection: {{ run_name }}</h1>
+  <div class="meta">
+    {{ kf.cameras }} camera{{ "s" if kf.cameras != 1 }}, photos from {{ period[0] }} to {{ period[1] }}.
+    Processed {{ record.started | default("–") }}{% if record.duration_seconds %} in {{ "%.0f"|format(record.duration_seconds / 60) }} min{% endif %}.
+  </div>
+</header>
+<nav>
+  <a href="#overview">Overview</a><a href="#activity">Activity</a><a href="#cameras">Cameras</a>
+  <a href="#quality">Detection quality</a><a href="#review">Review</a><a href="#run">Run details</a>
+</nav>
+<main>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <div class="figures">
+    <div class="figure"><div class="v hb">{{ kf.hummingbird_visits | num }}</div><div class="l">hummingbird visits</div></div>
+    <div class="figure"><div class="v hb">{{ kf.visits_per_camera_day | rate }}</div><div class="l">visits per camera-day</div></div>
+    <div class="figure"><div class="v">{{ "%.1f"|format(kf.camera_days) }}</div><div class="l">camera-days of recording</div></div>
+    <div class="figure"><div class="v">{{ kf.other_bird_visits | num }}</div><div class="l">visits by other birds</div></div>
+  </div>
+  <div class="figures">
+    <div class="figure"><div class="v">{{ kf.photos | num }}</div><div class="l">photos processed</div></div>
+    <div class="figure"><div class="v">{{ kf.photos_with_hummingbird | num }}</div><div class="l">photos with a hummingbird</div></div>
+    <div class="figure"><div class="v">{{ kf.photos_blank | num }}</div><div class="l">photos without a bird</div></div>
+    <div class="figure"><div class="v {% if kf.data_issues %}warn{% endif %}">{{ kf.data_issues | num }}</div><div class="l">photos with data issues</div></div>
+  </div>
+  <p class="note">A <em>visit</em> is the first hummingbird photo of a burst: later hummingbird photos
+    from the same camera within {{ window | default(18) }} s are counted as the same visit.
+    {% if window is not none and window < 60 %}The camera stamps time to the minute, so this works out to one visit
+    per camera per minute in which a hummingbird was photographed. A bird that stays three minutes
+    counts three times.{% endif %}
+    A <em>camera-day</em> is 24 hours of recording, counted from each camera's first to its last photo.
+    The rates assume the camera kept working over that whole span.</p>
+  <p class="note">Photo counts are not a measure of effort. The cameras fire on movement, so a windy
+    day that swings the feeder produces more photos without more birds. Nothing on this page divides by
+    the number of photos.</p>
+</section>
+
+<section id="activity">
+  <h2>Visits per day</h2>
+  {% if findings.daily %}<p class="finding">{{ findings.daily }}</p>{% endif %}
+  {% if figures.daily %}<img class="fig" src="{{ figures.daily }}" alt="Hummingbird visits per day for each camera. {{ findings.daily | default('') }}">
+  <p class="note">Red bars: hummingbird visits. Gray dashes: visits by other birds. All panels share one scale.
+    An × below the axis marks a day inside the recording span with no photo at all. The camera may have
+    been idle that day or switched off; the photos cannot tell which.</p>
+  {% else %}<p class="note">No photo has a readable timestamp, so there is no timeline.</p>{% endif %}
+
+  <h2 style="margin-top:22px">Time of day</h2>
+  {% if findings.hourly %}<p class="finding">{{ findings.hourly }}</p>{% endif %}
+  {% if figures.hourly %}<img class="fig" src="{{ figures.hourly }}" alt="Visits per camera-day by hour of day. {{ findings.hourly | default('') }}">
+  <p class="note">Each hour's visits divided by the number of days the cameras were recording during that hour.
+    Over a short recording period, the first and last day weigh heavily.</p>{% endif %}
+
+  {% if figures.temperature %}
+  <h2 style="margin-top:22px">Temperature</h2>
+  <img class="fig" src="{{ figures.temperature }}" alt="Camera temperature against time of day; hummingbird visits highlighted.">
+  <p class="note">Temperature as printed by the camera at each photo; red dots are hummingbird visits. The sensor
+    sits in the housing, so sun on the camera raises it. It is recorded only when the camera fires, and the
+    same sun and wind that heat the housing also trigger photos. The gray dots therefore show the conditions
+    under which photos were taken, not the temperatures the birds had to choose from.</p>
+  {% endif %}
+</section>
+
+<section id="cameras">
+  <h2>Cameras</h2>
+  {% if findings.cameras %}<p class="finding">{{ findings.cameras }}</p>{% endif %}
+  {% if figures.cameras %}<img class="fig" src="{{ figures.cameras }}" alt="Hummingbird visits per camera-day for each camera. {{ findings.cameras | default('') }}">{% endif %}
+  <table>
+    <tr><th>Camera</th><th>First photo</th><th>Last photo</th><th>Camera-days</th><th>Days without photos</th>
+        <th>Visits</th><th>Per camera-day</th><th>95 % interval</th><th>Other-bird visits</th>
+        <th>Photos</th><th>Without a bird</th><th>Issues</th></tr>
+    {% for c in cams %}
+    <tr{% if loop.index0 and loop.index0 % 4 == 0 %} class="rule"{% endif %}><td>{{ c.camera }}</td><td>{{ c.first }}</td><td>{{ c.last }}</td>
+        <td>{{ "%.1f"|format(c.camera_days) }}</td><td>{{ c.days_without_photos }}</td>
+        <td>{{ c.hummingbird_visits | num }}</td><td>{{ c.visits_per_day | rate }}{% if not c.rate_reliable %}*{% endif %}</td>
+        <td>{% if c.ci_low == c.ci_low %}{{ c.ci_low | rate }} to {{ c.ci_high | rate }}{% else %}–{% endif %}</td>
+        <td>{{ c.other_bird_visits | num }}</td><td>{{ c.photos | num }}</td><td>{{ c.blank_photos | num }}</td>
+        <td>{{ c.data_issues }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if cams | rejectattr("rate_reliable") | list %}<p class="note">* Less than {{ min_camera_days }} camera-day of recording:
+    one visit more or less changes the rate a lot, so treat it as unreliable.</p>{% endif %}
+  <p class="note">The 95 % interval comes from resampling whole days (2,000 bootstrap draws). It needs at least
+    {{ min_days_for_ci }} days of recording and is left out for shorter spans. Days are the resampling unit
+    because photos within a burst, and visits within a day, are not independent of each other.
+    "Without a bird" counts photos where the camera fired but the detector found nothing: wind, light,
+    or a bird the detector missed.</p>
+</section>
+
+<section id="quality">
+  <h2>Detection quality</h2>
+  {% if figures.confidence %}<img class="fig" src="{{ figures.confidence }}" alt="Distributions of detector confidence and classifier probability.">
+  <p class="note">Left: how sure the detector was that each box holds a bird. Right: the classifier's probability
+    that the bird is a hummingbird; red bars are birds labelled hummingbird. Most values should sit near 0 or 1.
+    {{ kf.uncertain_classifications }} of {{ kf.bird_detections }} birds fall in the uncertain band
+    ({{ uncertain_band[0] }} to {{ uncertain_band[1] }}).</p>
+  {% else %}<p class="note">No birds were detected in this run.</p>{% endif %}
+  <table>
+    <tr><th>Photo status</th><th>Photos</th></tr>
+    {% for k, v in kf.status_counts.items() %}<tr><td><code>{{ k }}</code></td><td>{{ v | num }}</td></tr>{% endfor %}
+  </table>
+  <p class="note"><code>ok</code>: date, time and camera read. <code>ocr_incomplete</code>: one of them unreadable.
+    <code>ocr_skipped</code>: photo without a bird, and reading the strip is switched off for those.
+    <code>unreadable</code>: not a valid image file. <code>error</code>: processing failed; the log has details.</p>
+</section>
+
+<section id="review">
+  <h2>Review</h2>
+  <p class="note">Check these crops by eye before relying on the numbers. If the same kind of mistake keeps
+    turning up, report it so the models can be retrained.
+    {% if not images_available %}<strong>The photos were not found when this page was built, so the crops are
+    missing. Rebuild it with <code>hbd dashboard</code> on a computer that has the photos.</strong>{% endif %}</p>
+
+  <h3>Lowest detection confidence ({{ low | length }} shown): the likeliest false detections</h3>
+  {% if low %}
+  <div class="gallery">
+    {% for t in low %}
+    <div class="tile">
+      {% if t.uri %}<img src="{{ t.uri }}" alt="{{ t.filename }}">{% else %}<div class="noimg">no image</div>{% endif %}
+      <div><span class="lab {{ t.label }}">{{ t.label }}</span>, detection {{ "%.2f"|format(t.det) }}, P(hb) {{ "%.2f"|format(t.p_hb) }}</div>
+      <div>{{ t.filename }}</div><div>{{ t.camera }} {{ t.when }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="note">No detections.</p>{% endif %}
+
+  <h3>Uncertain classifications ({{ uncertain | length }} shown, closest to 0.5 first)</h3>
+  {% if uncertain %}
+  <div class="gallery">
+    {% for t in uncertain %}
+    <div class="tile">
+      {% if t.uri %}<img src="{{ t.uri }}" alt="{{ t.filename }}">{% else %}<div class="noimg">no image</div>{% endif %}
+      <div><span class="lab {{ t.label }}">{{ t.label }}</span>, P(hb) {{ "%.2f"|format(t.p_hb) }}, detection {{ "%.2f"|format(t.det) }}</div>
+      <div>{{ t.filename }}</div><div>{{ t.camera }} {{ t.when }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="note">None. Every classification is outside the uncertain band.</p>{% endif %}
+
+  <h3>Random sample of confident hummingbird detections</h3>
+  {% if sample %}
+  <div class="gallery">
+    {% for t in sample %}
+    <div class="tile">
+      {% if t.uri %}<img src="{{ t.uri }}" alt="{{ t.filename }}">{% else %}<div class="noimg">no image</div>{% endif %}
+      <div><span class="lab {{ t.label }}">{{ t.label }}</span>, P(hb) {{ "%.2f"|format(t.p_hb) }}, detection {{ "%.2f"|format(t.det) }}</div>
+      <div>{{ t.filename }}</div><div>{{ t.camera }} {{ t.when }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="note">No confident hummingbird detections.</p>{% endif %}
+</section>
+
+<section id="run">
+  <h2>Run details</h2>
+  <table>
+    <tr><td>Photos from</td><td style="text-align:left"><code>{{ record.input_dir | default("–") }}</code></td></tr>
+    <tr><td>Started, finished</td><td style="text-align:left">{{ record.started | default("–") }}, {{ record.finished | default("–") }}</td></tr>
+    {% if results.seconds_per_photo_mean %}<tr><td>Seconds per photo</td><td style="text-align:left">{{ results.seconds_per_photo_mean }}</td></tr>{% endif %}
+    <tr><td>Software</td><td style="text-align:left">humming_bird_detection {{ software.humming_bird_detection | default("?") }}{% if software.git_commit %} (commit {{ software.git_commit[:12] }}{% if software.git_commit.endswith("-dirty") %}, with uncommitted changes{% endif %}){% endif %}, Python {{ software.python | default("?") }}, torch {{ software.torch | default("?") }}, ultralytics {{ software.ultralytics | default("?") }}</td></tr>
+    {% for role, m in models.items() %}
+    <tr><td>{{ role | replace("_", " ") | capitalize }}</td><td style="text-align:left"><code>{{ m.file }}</code>{% if m.sha256 %}, SHA-256 <code>{{ m.sha256[:16] }}…</code>{% endif %}</td></tr>
+    {% endfor %}
+    {% if cfg.detector %}<tr><td>Detector settings</td><td style="text-align:left">{% if cfg.detector.model %}{{ cfg.detector.model }}{% else %}{{ cfg.detector.architecture }}, {{ cfg.detector.num_seeds | default(1) }} seed model{{ "s" if (cfg.detector.num_seeds | default(1)) > 1 }}{% endif %}; confidence at least {{ cfg.detector.confidence_threshold }}, input {{ cfg.detector.imgsz | default(640) }} px, tiled fallback {{ cfg.detector.slice_grid if cfg.detector.slice_grid else "off" }}</td></tr>{% endif %}
+    {% if cfg.classifier %}<tr><td>Classifier threshold</td><td style="text-align:left">P(hummingbird) at least {{ cfg.classifier.confidence_threshold }}</td></tr>{% endif %}
+    {% if cfg.deduplication %}<tr><td>Burst window</td><td style="text-align:left">{{ cfg.deduplication.window_seconds }} s</td></tr>{% endif %}
+    <tr><td>Warnings logged</td><td style="text-align:left">{{ warnings.count if warnings.count is not none else "–" }}</td></tr>
+  </table>
+  {% if warnings.first %}
+  <details><summary>First warnings</summary><pre>{% for w in warnings.first %}{{ w }}
+{% endfor %}</pre></details>
+  {% endif %}
+  {% if cfg %}<details><summary>Full configuration</summary><pre>{{ cfg | tojson(indent=2) }}</pre></details>{% endif %}
+  <p class="note">This run's tables sit next to this page: <code>photos.csv</code> has one row per photo,
+    <code>detections.csv</code> one row per detected bird, and <code>run.json</code> holds the details above in
+    machine-readable form. The user guide's output reference describes every column.</p>
+</section>
+</main>
+</body>
+</html>

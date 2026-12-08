@@ -12,6 +12,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from torchvision import datasets, models, transforms
 
+from humming_bird_detection.config import resolve_device
 from humming_bird_detection.project_paths import project_paths as _project_paths
 
 logger = logging.getLogger(__name__)
@@ -369,11 +370,21 @@ class HummingbirdClassifier:
         return {"best_val_loss": best_val_loss, "best_epoch": best_epoch}
 
 
+def classifier_path(cfg: dict) -> Path:
+    """Weight file named by ``classifier.model``: a name in models/ or a path."""
+    return _project_paths.models / cfg["classifier"]["model"]
+
+
 def build_classifier(cfg: dict) -> HummingbirdClassifier:
     """Instantiate HummingbirdClassifier from a pipeline config dict."""
+    from humming_bird_detection.models.registry import require  # noqa: PLC0415
+
     cls_cfg = cfg["classifier"]
-    model_path = _project_paths.models / cls_cfg["model"]
+    # The pipeline must never run an untrained classifier: HummingbirdClassifier
+    # falls back to ImageNet weights when the file is absent (for training).
+    model_path = require(classifier_path(cfg), "classifier")
     return HummingbirdClassifier(
         model_path=model_path,
+        device=resolve_device(cls_cfg.get("device")),
         confidence_threshold=cls_cfg["confidence_threshold"],
     )

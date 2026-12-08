@@ -1,0 +1,324 @@
+# Detector fine-tuning — implementation checklist
+
+Goal: replace the COCO `yolo11n` + 45-tile SAHI detector with a detector
+fine-tuned on the labelled camera-trap set (~10k full frames on the cluster:
+1170 hummingbird, 2524 other bird, rest blank). SAHI stays only as a coarse
+fallback of a few tiles.
+
+Done when: the fine-tuned detector beats the COCO `yolo11x` baseline on
+`data/raw/test_data` (photo-level recall 0.72 at 0 false positives, measured
+2026-12-02), the pipeline uses it by config, and the test-set rerun is reported.
+
+One exit criterion per item. Tick an item only after running its verification.
+
+## Settled (2026-12-02)
+
+- Detector input stays at 640 px; larger inputs lowered recall (11x: 0.72 at
+  640, 0.60 at 1280).
+- SAHI only as a fallback, with a few tiles set by a column × row grid instead
+  of a pixel size.
+- Detector classes (F1, dec-51975008): one class `bird`. Hummingbird vs other stays with the
+  EfficientNetV2-S classifier. Both labelled classes map to `bird` in training.
+- Split unit (F1): motion events. Consecutive WSCT numbers of one camera with
+  no large gap form a group; no group spans two splits.
+- Blank-frame share (F1): 25–30 % of training images (~1500 of ~6300 blanks);
+  raise it if fine-tuned models produce false positives on blank frames.
+- The fine-tuning data is Roboflow `label-birdfeeder-camera-observations`
+  version 4, YOLOv11 export (facts under F6).
+
+## Open
+
+- [x] **F1 · Rule on the design forks** — detector classes (1-class `bird` +
+  classifier, or 2-class `hummingbird`/`other_bird`), split unit (motion
+  event, or held-out camera), blank-frame share in training.
+  *Exit:* the three rulings are recorded under "Settled".
+  touches: SPECS.md
+  depends: —
+  model: user
+  needs: ruling
+  verify: manual: "Settled" lists the class scheme, the split unit and the blank-frame share
+
+- [x] **F2 · Detector at 640 px with coarse SAHI** — `detector.py` takes `imgsz`,
+  `slice_grid: [cols, rows]`
+  (tile size derived from the grid and the overlap). Direct pass first, SAHI
+  only when it finds nothing, without SAHI's repeated full-image pass.
+  `pipeline.yaml`: `yolo11x.pt`, `imgsz: 640`, `slice_grid: [3, 2]`,
+  `confidence_threshold: 0.2`. The old `slice_size` key still loads.
+  *Exit:* the detector tests cover the grid arithmetic against SAHI's slicer,
+  `imgsz` and the legacy key, and pass.
+  touches: humming_bird_detection/models/detector.py, humming_bird_detection/config.py, data/interim/pipeline.yaml, tests/test_detector.py, tests/test_config.py
+  depends: —
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_detector.py tests/test_config.py -q
+
+- [x] **F3 · Test-set ground truth as a file** — photo-level labels for the
+  163 frames (`none`, `hummingbird`, `other`), built from
+  `output/test_data_run/manual-review.md` plus the pipeline's correct
+  detections. Prefixes `04_`/`05_` corrected, 05_WSCT0399 = hummingbird,
+  03_WSCT1155 = none.
+  *Exit:* the user confirms the CSV, which has 163 rows.
+  touches: data/interim/test_data_labels.csv, scripts/build_test_labels.py, tests/test_build_test_labels.py, .gitignore
+  depends: —
+  model: claude-sonnet-5-5
+  review: yes
+  verify: manual: the user confirms data/interim/test_data_labels.csv (163 rows; 94 with a bird)
+
+- [x] **F4 · Dataset inspection script** — reads the Roboflow export and reports
+  image resolution (whether Roboflow downscaled it), class names and counts, how
+  `nobird` is encoded, boxes inside the 272 px metadata strip, recoverable
+  original filenames (camera prefix, WSCT number), and overlap with
+  `data/raw/test_data`.
+  *Exit:* the script runs on a fixture export (built in the test) and writes the report as JSON.
+  touches: scripts/inspect_detection_dataset.py, tests/test_inspect_detection_dataset.py
+  depends: —
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_inspect_detection_dataset.py -q
+
+- [x] **F5 · Fetch the labels and run the inspection** — Roboflow version 4,
+  YOLOv11 format. `scripts/fetch_roboflow_labels.py` reads only the labels and
+  sampled image headers out of the remote export zip by HTTP range requests,
+  then `inspect_detection_dataset.py` runs on that copy. The agent's sandbox
+  blocks api.roboflow.com, so the user runs it or allows the domain.
+  *Exit:* the report shows resolution, classes, `nobird` encoding and
+  test-set overlap.
+  touches: reports/detection_dataset_inspection.json, scripts/fetch_roboflow_labels.py, scripts/inspect_detection_dataset.py, tests/test_inspect_detection_dataset.py
+  depends: F4
+  model: user
+  needs: work
+  verify: manual: reports/detection_dataset_inspection.json lists resolution, class counts, nobird encoding and test-set overlap
+
+- [x] **F6 · Detection dataset builder** — reads Roboflow v4 (labels-only copy
+  in `data/raw/roboflow_v4_labels`, images on the cluster). Facts from
+  `reports/detection_dataset_inspection.json` (2026-12-03): 9424 full-resolution
+  frames (8704×4896), classes `bananaquit`/`hummingbird`, no `nobird` class,
+  5065 frames without boxes, no augmentation copies.
+  The builder maps both classes to `bird`; crops the 272 px metadata strip and
+  clips boxes (376 reach into it); drops degenerate boxes (side < 16 px at full
+  resolution) and lists them; downscales to a 1920 px long side; excludes test
+  frames by name (116 of 163 share a camera + WSCT name, so 1.2 % of the data;
+  labels disagree on 81 of them, so they are probably other photos with reused
+  counter names, but exclusion costs little).
+  Motion events: WSCT numbers are dense (1–1000 per camera), so a number gap
+  marks no event. A group is a run of bird frames with at most 2 blank frames
+  between them (316 runs, median 6 frames); the blank stretches between runs
+  are cut into groups of 20 frames. Camera 09 holds two photos per number for
+  459 numbers (different labels, so two card rounds); a group key of
+  (camera, number) keeps both rounds in one group. Image identity is the full
+  Roboflow filename, not the camera + WSCT name.
+  It splits groups with a fixed seed (no group in two splits), subsamples blanks
+  to the F1 share, and writes `dataset.yaml` plus a manifest (image → split,
+  group, box count). Dry run on the labels-only copy (2026-12-03): 729 groups,
+  5958 frames kept (train 4745 / val 1214), val holds 20.4 % of bird frames,
+  blanks 27.5 % per split, 7 sliver boxes dropped, no group in two splits.
+  *Exit:* tests show no group across splits, no test frame in any split, both
+  camera-09 copies kept apart by filename, boxes correct after the strip crop,
+  and the blank share hits the target.
+  touches: scripts/prepare_detection_data.py, scripts/prepare_detection_data.slurm, tests/test_prepare_detection_data.py
+  depends: F1, F5
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_prepare_detection_data.py -q
+
+- [x] **F7 · Training script and SLURM job** — Ultralytics fine-tuning from
+  COCO weights (`yolo11m`, `yolo11x`), `imgsz=640`, no vertical flip, scale
+  jitter 0.3, AdamW lr0 1e-3 with cosine decay, early stopping (patience 20),
+  wandb logging. A SLURM array runs both sizes × 3 seeds. It writes weights plus a
+  metadata JSON (dataset manifest hash, split seed, git commit, val mAP per
+  class) to `models/YOLO/`, with the same layout as the classifier.
+  *Exit:* a 1-epoch smoke run on a test fixture writes weights and metadata.
+  touches: scripts/train_detector.py, scripts/train_detector.slurm, tests/test_train_detector.py, scripts/README.md, .gitignore
+  depends: F6
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_train_detector.py -q -m integration
+
+- [x] **F8 · Build the dataset and train on the cluster** — both model sizes,
+  3 seeds each.
+  *Exit:* six weight files with metadata copied to `models/YOLO/`.
+  touches: models/YOLO/**
+  depends: F7
+  model: user
+  needs: work
+  verify: manual: models/YOLO holds 6 fine-tuned weight files, each with its metadata JSON
+
+- [x] **F9 · Evaluation script** — on the F3 labels: photo-level bird recall
+  and false positives per threshold, hummingbird precision and recall end to end
+  (detector + classifier), per-camera breakdown, CPU
+  seconds per image, with SAHI off / 2×1 / 3×2. Baselines: COCO `yolo11n`,
+  `yolo11x`, and the 11x + 26x ensemble.
+  *Exit:* the script reproduces the COCO `yolo11x` baseline (R = 0.72 at 0.3,
+  0 FP).
+  touches: scripts/evaluate_detector.py, tests/test_evaluate_detector.py, reports/eval_cache/**
+  depends: F2, F3
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_evaluate_detector.py -q
+
+- [x] **F10 · Evaluate and choose the detector** — run F9 on the F8 weights (decision dec-15319779).
+  *Exit:* a report names the adopted weights, threshold, and SAHI grid.
+  Adopted (2026-12-07): fine-tuned yolo11m seed 0, threshold 0.2, SAHI off
+  (SAHI adds 14–60 false positives on blank photos with fine-tuned models).
+  touches: docs/reference/detector-evaluation.md
+  depends: F8, F9
+  model: claude-sonnet-5-5
+  review: yes
+  verify: manual: docs/reference/detector-evaluation.md compares all weights against the baselines and names the adopted configuration
+
+- [x] **F11 · Adopt and rerun** — set the chosen weights and parameters in
+  `pipeline.yaml`, rerun `data/raw/test_data`, update the docs.
+  *Exit:* the new `observations_per_photo.csv` is scored against F3, and the
+  docs describe the fine-tuned detector.
+  Result: HB recall 0.20 → 0.87, precision 0.94 → 0.97, bird recall 0.25 →
+  0.89, identical to the cached evaluation.
+  touches: data/interim/pipeline.yaml, output/test_data_run_ft/**, docs/**, README.md, tests/test_config.py
+  depends: F10
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection python scripts/evaluate_detector.py score --predictions output/test_data_run_ft/photos.csv --labels data/interim/test_data_labels.csv
+
+---
+
+# Phase 2 — deployable tool for the biologists
+
+Goal: a biologist installs the package, downloads the released weights with
+one command, runs one command on a full camera-trap dataset, and gets
+documented CSV tables plus a self-contained HTML dashboard.
+
+Done when: on a clean environment, `pip install` + `hbd models download` +
+`hbd detect --input-dir … --output-dir …` produce `detections.csv`,
+`photos.csv`, `run.json` and `dashboard.html` for `data/raw/test_data`, and
+the user guide describes every step and every output column.
+
+## Settled (2026-12-07)
+
+- Dashboard: one self-contained `dashboard.html` per run (matplotlib figures
+  embedded as images, jinja2 template). No server, no new dependency, opens
+  offline and can be archived or emailed with the CSVs.
+- `photos.csv` lists every processed photo, blanks included, so each camera's
+  recording span (first to last photo) is known. OCR then runs on every photo
+  (`metadata.ocr_all_photos`, default true).
+- Photo counts are not an effort measure (user, 2026-12-07): the cameras fire on
+  movement, so wind alone adds photos. No dashboard statistic divides by photos.
+  Effort = recording time in camera-days (first to last photo per camera);
+  rates = visits per camera-day, 95 % interval by bootstrap over days.
+- Visits (Q1, user agreed 2026-12-07): hummingbird photos form bursts only with
+  hummingbird photos (`deduplication.split_by_hummingbird: true`).
+- Weights are hosted as assets of the GitHub release `models-v1` of the lab
+  repository (user, 2026-12-08). Licences, most permissive possible per
+  component: code and classifier MIT; detectors AGPL-3.0 (derivative of
+  Ultralytics' AGPL-3.0 weights, so no more permissive licence is allowed).
+- Detector choice is configurable (user, 2026-12-08): `detector.architecture`
+  (yolo11m | yolo11x) and `detector.num_seeds` (1–3, default 3) run as an
+  NMS-merged seed ensemble. Default yolo11m × 3: test HB recall 0.92,
+  precision 0.96, 4/69 blank FP (pipeline run = cached evaluation).
+- Dashboard figures follow the adopted `tufte-data-viz` skill (trial); its text
+  had a humanizer pass. Four test labels (04_WSCT0067/0070, 05_WSCT0382/0397)
+  are deferred to a later test scenario (user, 2026-12-07).
+- Weights are fetched by `hbd models download` from a registry in the package
+  (URL + SHA-256 per file); the pipeline stops with that instruction when a
+  weight file is missing.
+- The released detector stores its class as `bird`, not Ultralytics'
+  single-class default `item`.
+
+## Open
+
+- [x] **R0 · Rule on weight hosting and licence** — where the release assets
+  live (GitHub release of the lab repo, Hugging Face Hub, or Zenodo), and the
+  licence of the fine-tuned detector weights (Ultralytics YOLO is AGPL-3.0;
+  the repository is MIT).
+  *Exit:* both rulings recorded under "Settled".
+  touches: SPECS.md
+  depends: —
+  model: user
+  needs: ruling
+  verify: manual: "Settled" names the weight host and the weight licence
+
+- [x] **R1 · Package the release weights** — `scripts/package_models.py`
+  writes `dist/models/`: the adopted detector with class name `bird`, the
+  production classifier, `SHA256SUMS`, and a model card (training data,
+  splits, metrics on val and on the test set, limitations, licence).
+  `train_detector.py` names the class `bird` in new runs.
+  *Exit:* tests show the packaged detector loads with names `{0: 'bird'}` and
+  the checksums match.
+  touches: scripts/package_models.py, scripts/train_detector.py, humming_bird_detection/models/registry.py, humming_bird_detection/models/registry.json, tests/test_registry.py, tests/test_train_detector.py, docs/reference/model-card.md
+  depends: F10
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_registry.py tests/test_train_detector.py -q
+
+- [x] **R2 · Model registry and download command** — `hbd models download`
+  and `hbd models check` read `humming_bird_detection/models/registry.json`
+  (file name, URL, SHA-256, size); downloads resume and are checksum-verified.
+  `build_detector`/`build_classifier` raise a message naming the command when
+  a weight file is missing.
+  *Exit:* tests download from a local HTTP server, reject a corrupted file,
+  and cover the missing-weights message.
+  touches: humming_bird_detection/models/registry.py, humming_bird_detection/models/registry.json, humming_bird_detection/cli.py, humming_bird_detection/models/detector.py, humming_bird_detection/models/classifier.py, tests/test_registry.py, tests/test_cli.py, tests/conftest.py
+  depends: R1
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_registry.py tests/test_cli.py -q
+
+- [ ] **R3 · Upload the release assets** — upload `dist/models/*` to the R0
+  host and fill the URLs into `registry.json`.
+  *Exit:* `hbd models download` into an empty directory succeeds from the
+  public URLs.
+  touches: humming_bird_detection/models/registry.json
+  depends: R0, R2
+  model: user
+  needs: work
+  Command: `gh release create models-v1 dist/models/*` (docs/how-to/release-models.md);
+  `registry.json` already points to that tag.
+  verify: manual: `hbd models download --all --dest /tmp/x` fetches and verifies every file from the public URLs
+
+- [x] **O1 · Run directory with complete tables** — `hbd detect --output-dir
+  DIR` writes `detections.csv` (one row per bird), `photos.csv` (one row per
+  photo, blanks included, with OCR metadata, counts, flags and a `status`
+  column for unreadable files or failed OCR), and `run.json` (package version,
+  git commit, model files with SHA-256, full config, start/end time, seconds
+  per photo, counts, warnings). Resume covers both tables. `--output-csv`
+  keeps working.
+  *Exit:* tests cover blank photos in `photos.csv`, resume, and `run.json`
+  fields.
+  Also: one corrupt photo no longer stops a run (status `error`);
+  `--recursive` keys photos by relative path; `flag_duplicates` now works per
+  camera (it compared photos across cameras).
+  touches: humming_bird_detection/workflow/pipeline.py, humming_bird_detection/workflow/postprocessing.py, humming_bird_detection/workflow/run_record.py, humming_bird_detection/models/detector.py, humming_bird_detection/cli.py, data/interim/pipeline.yaml, tests/test_pipeline_outputs.py, tests/test_postprocessing.py, tests/test_cli.py
+  depends: F11
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_pipeline_outputs.py tests/test_cli.py -q
+
+- [x] **O2 · Dashboard** — `dashboard.html` per run, also buildable from an
+  existing run directory (`hbd dashboard DIR`). Key figures (photos, photos
+  with birds, with hummingbirds, visits after de-duplication, blank share,
+  data-quality issues); visits per day per camera (small multiples);
+  visits per camera-day by hour of day; visits per camera-day per camera with
+  bootstrap intervals; temperature at visits by hour; confidence distributions with
+  the share of uncertain classifications; a review gallery of uncertain and
+  sample detections (embedded thumbnails); run parameters and models.
+  *Exit:* tests build the dashboard from a synthetic run directory and check
+  every section renders; it opens without network access.
+  touches: humming_bird_detection/workflow/dashboard.py, humming_bird_detection/workflow/templates/dashboard.html.j2, humming_bird_detection/cli.py, pyproject.toml, tests/test_dashboard.py
+  depends: O1
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_dashboard.py -q
+
+- [x] **D1 · User documentation** — a biologist-facing user guide (install,
+  download models, run on a full dataset incl. cluster/resume, read the
+  outputs and the dashboard, choose thresholds, limitations), an output data
+  dictionary for every column of both CSVs and every `run.json` field, the
+  model card, README quick start, mkdocs nav. `mkdocs build --strict` passes.
+  *Exit:* the docs build strictly and the data dictionary lists exactly the
+  columns the pipeline writes (checked by a test).
+  touches: README.md, docs/**, mkdocs.yml, tests/test_docs_columns.py, scripts/run_pipeline.slurm
+  depends: O1, O2, R2
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_docs_columns.py -q
+
+- [x] **Q1 · Rule on what counts as a visit** — `is_duplicate` flags any bird
+  photo within 18 s after an earlier bird photo of the same camera, whatever
+  the species. So a hummingbird photo right after a bananaquit photo is not a
+  visit (test run: 03_WSCT1120 after 03_WSCT1119). Option A: keep it.
+  Option B: de-duplicate hummingbird photos only among hummingbird photos.
+  *Exit:* the ruling is recorded under "Settled" and, for B, implemented with
+  a test.
+  Ruled B; implemented in `flag_duplicates(split_by_hummingbird=True)`.
+  touches: SPECS.md, humming_bird_detection/workflow/postprocessing.py, tests/test_postprocessing.py, data/interim/pipeline.yaml
+  depends: —
+  model: user
+  needs: ruling
+  verify: manual: "Settled" records how visits are de-duplicated

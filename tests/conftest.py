@@ -38,3 +38,20 @@ def tiled_detector():
             overlap_ratio=0.2,
         )
     return d
+
+
+@pytest.fixture(autouse=True)
+def _weights_present(request, monkeypatch):
+    """Unit tests mock the models, so weight files need not exist on disk.
+
+    Weights are gitignored; without this, build_detector/build_classifier
+    tests would pass only on machines that happen to hold the files.
+    tests/test_registry.py tests the real check.
+    """
+    if request.module.__name__.endswith(
+        "test_registry"
+    ) or request.node.get_closest_marker("integration"):
+        return
+    monkeypatch.setattr(
+        "humming_bird_detection.models.registry.require", lambda path, role: path
+    )

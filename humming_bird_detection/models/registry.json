@@ -1,0 +1,81 @@
+{
+  "release": "v1",
+  "base_url": "https://github.com/Lindsay-Lab/humming_bird_detection/releases/download/models-v1",
+  "files": [
+    {
+      "role": "detector",
+      "file": "hbd_bird_detector_v1_yolo11m_s0.pt",
+      "subdir": "YOLO",
+      "architecture": "yolo11m",
+      "seed": 0,
+      "license": "AGPL-3.0-only",
+      "sha256": "ef46349fae203cf483a97f6b0d312efad1c8fdbf168bc9a1c74a2ec74c867490",
+      "bytes": 40547757,
+      "url": null
+    },
+    {
+      "role": "detector",
+      "file": "hbd_bird_detector_v1_yolo11m_s1.pt",
+      "subdir": "YOLO",
+      "architecture": "yolo11m",
+      "seed": 1,
+      "license": "AGPL-3.0-only",
+      "sha256": "8e05be3f98d29efa4550707e89cce4cbd7272be669ca01b62f45571833ff3a17",
+      "bytes": 40547117,
+      "url": null
+    },
+    {
+      "role": "detector",
+      "file": "hbd_bird_detector_v1_yolo11m_s2.pt",
+      "subdir": "YOLO",
+      "architecture": "yolo11m",
+      "seed": 2,
+      "license": "AGPL-3.0-only",
+      "sha256": "c26b250a1ee9d6ca4e4f4ce5d829aad86c4f04d0ed5e8078a064453d45af7879",
+      "bytes": 40546413,
+      "url": null
+    },
+    {
+      "role": "detector",
+      "file": "hbd_bird_detector_v1_yolo11x_s0.pt",
+      "subdir": "YOLO",
+      "architecture": "yolo11x",
+      "seed": 0,
+      "license": "AGPL-3.0-only",
+      "sha256": "9f63217ad3313345d1b49116334e55a67c176ab0bd1e2ac0b26dbaedcb8016b5",
+      "bytes": 114446260,
+      "url": null
+    },
+    {
+      "role": "detector",
+      "file": "hbd_bird_detector_v1_yolo11x_s1.pt",
+      "subdir": "YOLO",
+      "architecture": "yolo11x",
+      "seed": 1,
+      "license": "AGPL-3.0-only",
+      "sha256": "da4236abc0871828c39acbc8dbbb6a9c013c2cddc1c8e2a689c6cb61a2e8eb1a",
+      "bytes": 114445620,
+      "url": null
+    },
+    {
+      "role": "detector",
+      "file": "hbd_bird_detector_v1_yolo11x_s2.pt",
+      "subdir": "YOLO",
+      "architecture": "yolo11x",
+      "seed": 2,
+      "license": "AGPL-3.0-only",
+      "sha256": "24d013c63c2e94f2913640ba308b06b7abad59e2a1ba6983bfcee738877b3ae7",
+      "bytes": 114445236,
+      "url": null
+    },
+    {
+      "role": "classifier",
+      "file": "hbd_hummingbird_classifier_v1.pt",
+      "subdir": "",
+      "license": "MIT",
+      "sha256": "392ea2ba116eb47e1c9a1af908e7eaa9f976dbcc1616895a68c69b5519dc81f8",
+      "bytes": 81639364,
+      "url": null
+    }
+  ]
+}

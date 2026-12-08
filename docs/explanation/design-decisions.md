@@ -12,13 +12,34 @@ The classification task is fundamentally binary: hummingbird vs. everything else
 
 `pos_weight` in the BCE loss compensates automatically for class imbalance: it is computed at training time as `n_other / n_hummingbird` and passed to the loss function.
 
-## Why YOLO11n?
+## Why a fine-tuned YOLO11m detector?
 
-- **Offline operation**: camera-trap field work often occurs without internet access. YOLO11n runs entirely locally.
-- **Speed**: inference on a CPU takes < 0.5 s per image, allowing batch processing of large data collections overnight.
-- **COCO class 14 coverage**: the "bird" class in COCO covers virtually all species, so no detector fine-tuning is needed.
+The first version used COCO-pretrained YOLO11n with a SAHI tiled fallback.
+A manual check of 163 test photos showed that it found a bird in only 20 % of
+the photos that had one. The birds are not small and distant but large,
+close to the lens, motion-blurred, cut off by the frame edge, or seen from
+behind. COCO contains few such views, and the nano model often called the red
+feeder a "frisbee". More resolution made things worse, not better: at larger
+inputs and with SAHI tiles the birds exceed the object sizes COCO covers.
 
-YOLO11n is the nano variant — not the most accurate, but accurate enough for conspicuous bird subjects and fast enough for CPU-only deployment.
+The fix was in the data, not in the inference settings. A single-class
+`bird` detector was fine-tuned on 9424 labelled frames from the same camera
+setup, split by motion event so that no burst of photos sits in both
+training and validation. Findings, with numbers in the
+[detector evaluation](../reference/detector-evaluation.md):
+
+- **Fine-tuning:** hummingbird recall rose from 0.16 (COCO yolo11n) and 0.76
+  (COCO yolo11x) to 0.87.
+- **Size:** fine-tuned yolo11m and yolo11x performed the same within seed
+  variation, and yolo11m needs half the CPU time. Seed 0 was chosen by its
+  validation score, not its test score.
+- **SAHI is now harmful:** tiles magnify the scene beyond what the model saw
+  in training and produce false detections on blank photos, so it is off by
+  default.
+- **One class, not two:** a single `bird` class keeps species decisions with
+  the classifier, which has more training images and can be retrained alone.
+- **Offline:** inference stays fully local, and the weights are downloaded
+  once with `hbd models download`.
 
 ## Why INTER_AREA for downscaling?
 
@@ -51,3 +72,27 @@ For *large objects* (bird much bigger than the tile), adjacent tile detections h
 Running a direct full-image YOLO pass first solves this regime: the large bird maps to ≈ 300 × 170 px at YOLO's 640 px input — well above the detection floor — so it is detected cleanly in a single pass. The SAHI fallback then handles the opposite regime (small distant birds, ≈ 15 px after YOLO downscale) when the direct pass finds nothing.
 
 This two-pass approach is strictly more capable than either strategy alone, at the cost of one extra YOLO inference call (< 0.5 s on CPU) before the ~34 s tiling step.
+
+## Why repair OCR timestamps instead of leaving unreadable fields empty?
+
+Left empty, one unreadable timestamp drops a photo from the hourly and daily
+activity charts and makes it invisible to deduplication — a silent loss of
+data. The failure, though, is not random: EasyOCR confuses digits with their
+look-alikes (`1` with `I`, `0` with `O`), so a garbled timestamp usually
+carries enough signal to be recovered, and the same file already trusts a
+variant list for the `°F` glyph.
+
+Recovery runs in two steps, cheapest first. First, homoglyph substitution
+inside the timestamp region only (located relative to the year token, never by
+pixel geometry), followed by validation against the 12-hour clock — `13:05 PM`
+is rejected, so a substitution can repair a reading but cannot invent one.
+Second, for tokens that substitution cannot fix, or that scored below 0.6, the
+timestamp region is re-read with the alphabet `0123456789:APM`, which removes
+the confusable letters at the source. On the reference photo the two steps
+agree independently (`07 : 1IAM` → `07:11 AM`, re-read at 0.9997 confidence).
+
+Two guards keep the repair honest. A rescued value must be named in the
+`ocr_repairs` column and is logged at INFO, so a repaired field is never
+presented as a clean read. And an already-valid time is only replaced when the
+re-read is at least 0.1 more confident — a near-tie would otherwise churn
+values that were already right.

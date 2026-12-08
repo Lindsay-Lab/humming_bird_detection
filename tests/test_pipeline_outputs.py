@@ -1,0 +1,246 @@
+"""Photo table, run record and --output-dir (SPECS.md O1)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import cv2
+import numpy as np
+import pandas as pd
+import pytest
+from click.testing import CliRunner
+
+from humming_bird_detection.data.metadata import PhotoMetadata
+from humming_bird_detection.models.detector import Detection
+from humming_bird_detection.workflow.pipeline import process_directory
+
+CFG = {
+    "image": {"margin_px": 10},
+    "preprocessing": {"pad_fraction": 0.1},
+    "classifier": {"image_size": 224},
+    "metadata": {"ocr_all_photos": True},
+}
+META = PhotoMetadata(
+    filename="x",
+    temperature=80.0,
+    camera_id="CAMERA 3",
+    date="07 APR 2025",
+    time="06:32 AM",
+)
+
+
+def _img(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), np.zeros((60, 80, 3), dtype=np.uint8))
+
+
+def _detector(bird_files: set[str]):
+    d = MagicMock()
+    d.last_pass = None
+
+    def detect(image):
+        name = d._current
+        if name in bird_files:
+            d.last_pass = "direct"
+            return [Detection(bbox=(0, 0, 20, 20), confidence=0.8)]
+        d.last_pass = "none"
+        return []
+
+    d.detect.side_effect = detect
+    return d
+
+
+@pytest.fixture
+def run(tmp_path):
+    """Run process_directory over a fixture tree; returns (photos_df, birds_df, paths)."""
+
+    def _run(files, birds, cfg=CFG, recursive=False, resume=False, meta=META, fail=()):
+        inp = tmp_path / "in"
+        for f in files:
+            _img(inp / f)
+        det = _detector(set(birds))
+        cls = MagicMock()
+        cls.predict.side_effect = lambda crops: [(1, 0.9)] * len(crops)
+        real_imread = cv2.imread
+
+        def imread(path, *a):
+            det._current = Path(path).relative_to(inp).as_posix()
+            if det._current in fail:
+                raise ValueError("boom")
+            return real_imread(path, *a)
+
+        out = tmp_path / "out"
+        with (
+            patch(
+                "humming_bird_detection.workflow.pipeline.parse_metadata",
+                return_value=meta,
+            ),
+            patch(
+                "humming_bird_detection.workflow.pipeline.cv2.imread",
+                side_effect=imread,
+            ),
+        ):
+            df = process_directory(
+                inp,
+                out / "detections.csv",
+                det,
+                cls,
+                cfg,
+                photos_csv=out / "photos.csv",
+                recursive=recursive,
+                resume=resume,
+                progress=False,
+            )
+        return pd.read_csv(out / "photos.csv"), df, out, det
+
+    return _run
+
+
+def test_photo_table_includes_blank_photos(run):
+    photos, birds, _, _ = run(["a.jpg", "b.jpg", "c.jpg"], birds=["b.jpg"])
+    assert list(photos["filename"]) == ["a.jpg", "b.jpg", "c.jpg"]
+    assert list(photos["has_bird"]) == [False, True, False]
+    assert list(photos["num_hummingbirds"]) == [0, 1, 0]
+    assert set(photos["status"]) == {"ok"}
+    assert photos.loc[0, "datetime"] == "2025-04-07T06:32"  # blanks carry timestamps
+    assert list(photos["detector_pass"]) == ["none", "direct", "none"]
+    assert len(birds) == 1
+
+
+def test_blank_photos_without_ocr_when_disabled(run):
+    cfg = {**CFG, "metadata": {"ocr_all_photos": False}}
+    photos, _, _, _ = run(["a.jpg", "b.jpg"], birds=["b.jpg"], cfg=cfg)
+    assert list(photos["status"]) == ["ocr_skipped", "ok"]
+    assert pd.isna(photos.loc[0, "camera"])
+
+
+def test_unreadable_and_failing_photos_do_not_stop_the_run(run, tmp_path):
+    inp = tmp_path / "in"
+    inp.mkdir()
+    (inp / "broken.jpg").write_bytes(b"not a jpeg")
+    photos, _, _, _ = run(["a.jpg", "z.jpg"], birds=["a.jpg"], fail=("z.jpg",))
+    status = dict(zip(photos["filename"], photos["status"]))
+    assert status == {"a.jpg": "ok", "broken.jpg": "unreadable", "z.jpg": "error"}
+
+
+def test_incomplete_ocr_is_flagged(run):
+    meta = PhotoMetadata(
+        filename="x", temperature=None, camera_id=None, date="07 APR 2025", time=None
+    )
+    photos, _, _, _ = run(["a.jpg"], birds=[], meta=meta)
+    assert photos.loc[0, "status"] == "ocr_incomplete"
+
+
+def test_recursive_keeps_same_names_apart(run):
+    photos, _, _, _ = run(
+        ["card1/03_WSCT0001.JPG", "card2/03_WSCT0001.JPG"],
+        birds=["card2/03_WSCT0001.JPG"],
+        recursive=True,
+    )
+    assert list(photos["filename"]) == [
+        "card1/03_WSCT0001.JPG",
+        "card2/03_WSCT0001.JPG",
+    ]
+    assert list(photos["has_bird"]) == [False, True]
+
+
+def test_resume_completes_both_tables(run, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    # a.jpg done (bird), b.jpg done in the bird sidecar only (interrupted between appends).
+    (out / "detections.partial.csv").write_text(
+        "filename,date,time,temperature,camera,bird_index,bbox_x1,bbox_y1,bbox_x2,bbox_y2,"
+        "detection_confidence,classification_confidence,is_hummingbird,ocr_repairs\n"
+        "a.jpg,07 APR 2025,06:32 AM,80.0,CAMERA 3,0,0,0,20,20,0.8,0.9,True,\n"
+        "b.jpg,,,,,-1,,,,,,,,\n"
+    )
+    (out / "photos.partial.csv").write_text(
+        "filename,date,time,temperature,camera,status,detector_pass,num_detections,"
+        "image_width,image_height,seconds,ocr_repairs\n"
+        "a.jpg,07 APR 2025,06:32 AM,80.0,CAMERA 3,ok,direct,1,80,60,0.1,\n"
+    )
+    photos, birds, _, det = run(
+        ["a.jpg", "b.jpg", "c.jpg"], birds=["a.jpg", "c.jpg"], resume=True
+    )
+    assert det.detect.call_count == 2  # b.jpg and c.jpg; a.jpg resumed
+    assert list(photos["filename"]) == ["a.jpg", "b.jpg", "c.jpg"]
+    assert list(photos["has_bird"]) == [True, False, True]
+    assert sorted(birds["filename"]) == ["a.jpg", "c.jpg"]
+    assert not (out / "photos.partial.csv").exists()
+
+
+def test_cli_output_dir_writes_all_outputs(tmp_path):
+    from humming_bird_detection.cli import cli
+
+    inp = tmp_path / "in"
+    for f in ("a.jpg", "b.jpg"):
+        _img(inp / f)
+    det = _detector({"a.jpg"})
+    det._current = "a.jpg"  # imread is not patched here; detect() sees a.jpg first
+    cls = MagicMock()
+    cls.predict.side_effect = lambda crops: [(1, 0.9)] * len(crops)
+    weights = tmp_path / "w.pt"
+    weights.write_bytes(b"weights")
+    cfg = {
+        **CFG,
+        "detector": {"model": "x.pt"},
+        "classifier": {"model": "c.pt", "image_size": 224},
+    }
+
+    def detect_once(image):
+        r = (
+            [Detection(bbox=(0, 0, 20, 20), confidence=0.8)]
+            if det.detect.call_count == 1
+            else []
+        )
+        det.last_pass = "direct" if r else "none"
+        return r
+
+    det.detect.side_effect = detect_once
+    with (
+        patch("humming_bird_detection.cli.load_config", return_value=cfg),
+        patch("humming_bird_detection.cli.build_detector", return_value=det),
+        patch("humming_bird_detection.cli.build_classifier", return_value=cls),
+        patch("humming_bird_detection.cli.detector_paths", return_value=[weights]),
+        patch("humming_bird_detection.cli.classifier_path", return_value=weights),
+        patch(
+            "humming_bird_detection.workflow.pipeline.parse_metadata",
+            return_value=META,
+        ),
+        patch(
+            "humming_bird_detection.workflow.dashboard.build_dashboard",
+            side_effect=lambda d: Path(d) / "dashboard.html",
+        ) as mock_dash,
+    ):
+        res = CliRunner().invoke(
+            cli,
+            [
+                "detect",
+                "--input-dir",
+                str(inp),
+                "--output-dir",
+                str(tmp_path / "run"),
+                "--no-progress",
+                "--no-report",
+            ],
+        )
+    assert res.exit_code == 0, res.output
+    run_dir = tmp_path / "run"
+    for f in ("detections.csv", "photos.csv", "report.txt", "run.json"):
+        assert (run_dir / f).exists(), f
+    mock_dash.assert_called_once()
+    rec = json.loads((run_dir / "run.json").read_text())
+    assert rec["results"]["photos"] == 2 and rec["results"]["photos_with_bird"] == 1
+    assert rec["models"]["detector"]["sha256"] and rec["software"]["torch"]
+    assert rec["config"]["metadata"]["ocr_all_photos"] is True
+    assert rec["outputs"]["dashboard"] == "dashboard.html"
+
+
+def test_cli_requires_one_output_option(tmp_path):
+    from humming_bird_detection.cli import cli
+
+    (tmp_path / "in").mkdir()
+    res = CliRunner().invoke(cli, ["detect", "--input-dir", str(tmp_path / "in")])
+    assert res.exit_code != 0 and "exactly one" in res.output
