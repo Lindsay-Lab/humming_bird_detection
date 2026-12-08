@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from humming_bird_detection.models.classifier import (
     HummingbirdClassifier,
@@ -211,3 +211,21 @@ def test_train_model_phase2_scheduler_step(tmp_path):
         early_stopping_patience=10,
     )
     assert result["best_epoch"] >= 1
+
+
+def test_build_classifier_resolves_device():
+    """build_classifier() passes the resolved classifier.device to the model."""
+    cfg = {
+        "classifier": {
+            "model": "hummingbird_classifier.pt",
+            "confidence_threshold": 0.5,
+            "device": "auto",
+        }
+    }
+    with patch(
+        "humming_bird_detection.models.classifier.resolve_device",
+        return_value="cpu",
+    ) as mock_resolve:
+        clf = build_classifier(cfg)
+    mock_resolve.assert_called_once_with("auto")
+    assert clf.device == "cpu"

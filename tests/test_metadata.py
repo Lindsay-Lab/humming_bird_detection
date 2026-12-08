@@ -154,9 +154,7 @@ def test_parse_metadata_time_is_strptime_compatible():
     with patch("humming_bird_detection.data.metadata._reader", mock_reader):
         result = parse_metadata("real.jpg", np.zeros((272, 500, 3), dtype=np.uint8))
 
-    parsed = datetime.strptime(
-        f"{result.date} {result.time}", "%d %b %Y %I:%M %p"
-    )
+    parsed = datetime.strptime(f"{result.date} {result.time}", "%d %b %Y %I:%M %p")
     assert parsed == datetime(2024, 1, 23, 14, 28)
 
 
@@ -173,3 +171,143 @@ def test_parse_metadata_time_is_strptime_compatible():
 )
 def test_normalize_time(raw, expected):
     assert _normalize_time(raw) == expected
+
+
+# ---------------------------------------------------------------------------
+# parse_metadata — OCR repair (homoglyph substitution + restricted re-read)
+# ---------------------------------------------------------------------------
+
+
+def _tokens(*items):
+    """Build detail=1 OCR items; each item is (text, confidence) or (text, conf, box)."""
+    out = []
+    for item in items:
+        text, conf = item[0], item[1]
+        box = item[2] if len(item) > 2 else [[0, 0], [1, 0], [1, 1], [0, 1]]
+        out.append((box, text, conf))
+    return out
+
+
+_YEAR_BOX = [[6630, 40], [7234, 40], [7234, 150], [6630, 150]]
+_TIME_BOX = [[7316, 40], [8330, 40], [8330, 150], [7316, 150]]
+
+
+def test_confusable_time_repaired():
+    """A homoglyph-garbled time is recovered and flagged as repaired."""
+    reader = MagicMock()
+    reader.readtext.return_value = _tokens(
+        ("WINGSCAPES", 0.96),
+        ("69 %", 0.76),
+        ("CAMERA", 0.91),
+        ("5", 1.0),
+        ("08", 1.0),
+        ("FEB", 1.0),
+        ("2024", 1.0, _YEAR_BOX),
+        ("07 : 1IAM", 0.51, _TIME_BOX),
+    )
+    result = parse_metadata("x.jpg", np.zeros((272, 9000, 3), dtype=np.uint8), reader)
+
+    assert result.time == "07:11 AM"
+    assert result.ocr_repairs == "time"
+    # Only one OCR pass: substitution alone is enough here.
+    assert reader.readtext.call_count == 1
+
+
+def test_restricted_reread_used_when_substitution_fails():
+    """A token the homoglyph map cannot fix is re-read with a digit alphabet."""
+    reader = MagicMock()
+    reader.readtext.side_effect = [
+        _tokens(
+            ("CAMERA", 0.9),
+            ("08", 1.0),
+            ("FEB", 1.0),
+            ("2024", 1.0, _YEAR_BOX),
+            ("## : &&AM", 0.4, _TIME_BOX),
+        ),
+        _tokens(("07:11AM", 0.93)),
+    ]
+    result = parse_metadata("x.jpg", np.zeros((272, 9000, 3), dtype=np.uint8), reader)
+
+    assert result.time == "07:11 AM"
+    assert result.ocr_repairs == "time"
+    assert reader.readtext.call_count == 2
+    assert reader.readtext.call_args.kwargs["allowlist"] == "0123456789:APM"
+
+
+def test_low_confidence_time_replaced_by_better_reread():
+    """A valid but weakly-read time is replaced by a more confident re-read."""
+    reader = MagicMock()
+    reader.readtext.side_effect = [
+        _tokens(
+            ("CAMERA", 0.9),
+            ("08", 1.0),
+            ("FEB", 1.0),
+            ("2024", 1.0, _YEAR_BOX),
+            ("07 : 15AM", 0.35, _TIME_BOX),
+        ),
+        _tokens(("07:11AM", 0.90)),
+    ]
+    result = parse_metadata("x.jpg", np.zeros((272, 9000, 3), dtype=np.uint8), reader)
+
+    assert result.time == "07:11 AM"
+    assert result.ocr_repairs == "time"
+
+
+def test_confident_time_not_reread():
+    """A confident, well-formed time is taken as-is — no second OCR pass."""
+    reader = MagicMock()
+    reader.readtext.return_value = _tokens(
+        ("CAMERA", 0.9),
+        ("08", 1.0),
+        ("FEB", 1.0),
+        ("2024", 1.0, _YEAR_BOX),
+        ("07 : 11AM", 0.95, _TIME_BOX),
+    )
+    result = parse_metadata("x.jpg", np.zeros((272, 9000, 3), dtype=np.uint8), reader)
+
+    assert result.time == "07:11 AM"
+    assert result.ocr_repairs is None
+    assert reader.readtext.call_count == 1
+
+
+def test_unrecoverable_time_left_none():
+    """When no layer recovers a time, the field stays None and nothing is flagged."""
+    reader = MagicMock()
+    reader.readtext.side_effect = [
+        _tokens(
+            ("CAMERA", 0.9),
+            ("08", 1.0),
+            ("FEB", 1.0),
+            ("2024", 1.0, _YEAR_BOX),
+            ("## : &&AM", 0.4, _TIME_BOX),
+        ),
+        _tokens(("##:&&", 0.3)),
+    ]
+    result = parse_metadata("x.jpg", np.zeros((272, 9000, 3), dtype=np.uint8), reader)
+
+    assert result.time is None
+    assert result.ocr_repairs is None
+
+
+@pytest.mark.parametrize("raw", ["13:05 PM", "00:30 AM", "07:60 AM"])
+def test_normalize_time_rejects_impossible_clock(raw):
+    """Out-of-range hours and minutes are not accepted as repairs."""
+    assert _normalize_time(raw) is None
+
+
+def test_temperature_not_affected_by_time_repair():
+    """Homoglyph substitution stays inside the timestamp region."""
+    reader = MagicMock()
+    reader.readtext.return_value = _tokens(
+        ("69 %", 0.76),
+        ("CAMERA", 0.91),
+        ("5", 1.0),
+        ("08", 1.0),
+        ("FEB", 1.0),
+        ("2024", 1.0, _YEAR_BOX),
+        ("07 : 1IAM", 0.51, _TIME_BOX),
+    )
+    result = parse_metadata("x.jpg", np.zeros((272, 9000, 3), dtype=np.uint8), reader)
+    assert result.temperature == 69.0
+    assert result.camera_id == "CAMERA 5"
+    assert result.date == "08 FEB 2024"

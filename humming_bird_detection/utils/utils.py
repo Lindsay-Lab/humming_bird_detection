@@ -31,6 +31,22 @@ _true_set = {"yes", "true", "t", "y", "1"}
 _false_set = {"no", "false", "f", "n", "0"}
 
 
+def classifier_certainty(df: pd.DataFrame) -> pd.Series:
+    """Return the classifier's confidence in its *predicted* class.
+
+    ``classification_confidence`` stores the sigmoid probability of the
+    hummingbird class (p).  For records classified as "other" the classifier's
+    certainty is ``1 - p``, not p — averaging raw p across both classes
+    produces a meaningless mid-scale value (e.g. 0.5 for a perfectly certain
+    classifier on a balanced sample).  Folding the probability makes 1.0
+    always mean "maximally certain about the assigned label", so the value can
+    be averaged and reported as a single quality metric.
+    """
+    p = df["classification_confidence"].astype(float)
+    is_hb = df["is_hummingbird"].astype(bool)
+    return pd.Series(np.where(is_hb, p, 1.0 - p), index=df.index)
+
+
 def str_to_bool(value, raise_exc=False):
     """Convert a string ('yes'/'no', 'true'/'false', '1'/'0', etc.) to a Python bool.
 

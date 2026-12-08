@@ -14,6 +14,18 @@ Load `pipeline.yaml` and return its contents as a plain `dict`.
 
 **Raises:** `FileNotFoundError` if the file does not exist; `KeyError` if any required section or key is missing.
 
+### `resolve_device(requested=None) → str`
+
+Resolve a config device value to a concrete torch device string.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `requested` | `str \| None` | `None` | `"auto"`/`None` picks the first available of CUDA, MPS, CPU; `"cpu"`, `"cuda"`, `"cuda:N"`, `"mps"` are returned as given. |
+
+**Returns:** `"cuda"`, `"mps"`, `"cpu"`, or the requested string.
+
+**Raises:** `ValueError` when an explicitly requested CUDA/MPS device is unavailable — a silent CPU fallback would make a GPU job run several times slower.
+
 ---
 
 ## `humming_bird_detection.models.detector`
@@ -30,6 +42,7 @@ BirdDetector(
     slice_size=None,
     overlap_ratio=0.2,
     nms_iou_threshold=0.5,
+    device="cpu",
 )
 ```
 
@@ -41,6 +54,7 @@ BirdDetector(
 | `slice_size` | `int \| None` | `None` | Enable SAHI tiling at this tile size (px). `None` = direct inference. |
 | `overlap_ratio` | `float` | `0.2` | Fractional tile overlap for SAHI. |
 | `nms_iou_threshold` | `float` | `0.5` | IoU threshold for SAHI post-NMS merge. |
+| `device` | `str` | `"cpu"` | Torch device for the direct YOLO pass and SAHI tiling. `build_detector` resolves this from `detector.device` (default `auto`). |
 
 **Raises** `ValueError` at init if `bird_class_id` is not present in the model's class list.
 
@@ -120,7 +134,8 @@ Process a single image end-to-end.
 | `bird_index` | int | Index of this bird within the image |
 | `detection_confidence` | float | YOLO detection score |
 | `classification_confidence` | float | Classifier sigmoid probability |
-| `hummingbird` | int | `1` = hummingbird, `0` = other |
+| `is_hummingbird` | bool | `True` = hummingbird, `False` = other |
+| `ocr_repairs` | str \| None | Comma-joined names of OCR fields that were reconstructed (currently `time`), `None` when the strip read cleanly |
 | `bbox_x1` | int | Bounding box x1 in original-image pixels |
 | `bbox_y1` | int | Bounding box y1 in original-image pixels |
 | `bbox_x2` | int | Bounding box x2 in original-image pixels |
@@ -193,8 +208,9 @@ Aggregate bird-level records to one row per photo.  Each output row contains per
 | `num_other` | int | Other bird count |
 | `mean_detection_conf` | float | Mean YOLO confidence |
 | `max_detection_conf` | float | Max YOLO confidence |
-| `mean_classification_conf` | float | Mean classifier confidence |
-| `max_classification_conf` | float | Max classifier confidence |
+| `mean_classifier_certainty` | float | Mean confidence in the predicted class (see note) |
+| `max_classifier_certainty` | float | Max confidence in the predicted class |
+| `ocr_repairs` | str \| None | Propagated repair flags (if present) |
 | `has_hummingbird` | bool | At least one hummingbird present |
 | `is_duplicate` | bool | Propagated motion-event flag (if present) |
 | `is_suspected_duplicate` | bool | Propagated suspected flag (if present) |
@@ -220,17 +236,17 @@ Return a flat dict of aggregate pipeline statistics including total/blank images
 | `df` | `DataFrame` | — | Bird-level DataFrame from `process_directory`. |
 | `total_images` | `int` | `None` | Total JPEGs processed. When `None`, read from `df.attrs["total_images"]` or estimated from unique filenames. |
 
-**Returns:** dict with keys `total_images`, `blank_images`, `total_detections`, `hummingbird_detections`, `other_detections`, `hummingbird_rate`, `mean_detection_conf`, `median_detection_conf`, `mean_classification_conf`, `median_classification_conf`, `mean_classifier_certainty`, `median_classifier_certainty`, `mean_hummingbird_conf`, `mean_other_conf`, plus `duplicate_detections`/`duplicate_rate` and `suspected_duplicate_detections`/`suspected_duplicate_rate` when the corresponding columns are present.
+**Returns:** dict with keys `total_images`, `blank_images`, `total_detections`, `hummingbird_detections`, `other_detections`, `hummingbird_rate`, `mean_detection_conf`, `median_detection_conf`, `mean_classifier_certainty`, `median_classifier_certainty`, `mean_hummingbird_conf`, `mean_other_conf`, plus `duplicate_detections`/`duplicate_rate` and `suspected_duplicate_detections`/`suspected_duplicate_rate` when the corresponding columns are present. `mean_hummingbird_conf` appears only when hummingbirds are present, `mean_other_conf` only when other birds are.
 
 !!! note "Classifier certainty"
-    `classification_confidence` is the sigmoid probability of the *hummingbird* class (P(hummingbird)). For birds classified as "other" this value is *low* (e.g., 0.0001 = very certain it is NOT a hummingbird). The summary therefore provides:
+    `classification_confidence` is the sigmoid probability of the *hummingbird* class (P(hummingbird)). For birds classified as "other" this value is *low* (e.g., 0.0001 = very certain it is NOT a hummingbird), so it is never averaged across classes: the summary reports **classifier certainty** (confidence in the predicted class) instead. The summary therefore provides:
     
-    - **`classifier_certainty`** — confidence in the *predicted* class (p for hummingbirds, 1−p for others; 1.0 = fully certain).
+    - **`mean_classifier_certainty`** / **`median_classifier_certainty`** — confidence in the *predicted* class (p for hummingbirds, 1−p for others; 1.0 = fully certain).
     - **`mean_hummingbird_conf`** / **`mean_other_conf`** — per-class raw probability means, interpretable separately.
 
 ### `compute_per_camera(df) → DataFrame`
 
-Return a per-camera breakdown with detection counts, hummingbird rate, mean confidences, blank-image counts, and efficiency (photos with birds / total photos per camera).
+Return a per-camera breakdown with detection counts, hummingbird rate, mean detection confidence, mean classifier certainty, blank-image counts, and efficiency (photos with birds / total photos per camera).
 
 ### `compute_suspected_duplicate_summary(df) → dict`
 

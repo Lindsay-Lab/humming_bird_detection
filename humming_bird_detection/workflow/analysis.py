@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from humming_bird_detection.utils.utils import classifier_certainty
+
 logger = logging.getLogger(__name__)
 
 _CAMERA_DTYPE = pd.StringDtype()
@@ -22,18 +24,8 @@ _DATE_TIME_FORMAT = "%d %b %Y %I:%M %p"
 
 
 def _classifier_certainty(df: pd.DataFrame) -> pd.Series:
-    """Return the classifier's confidence in its *predicted* class.
-
-    ``classification_confidence`` stores the sigmoid probability of the
-    hummingbird class (p).  For records classified as "other" the classifier's
-    certainty is ``1 - p``, not p — averaging raw p across both classes
-    produces a meaningless mid-scale value (e.g. 0.5 for a perfectly certain
-    classifier on a balanced sample).  This helper folds the probability so
-    that 1.0 always means "maximally certain about the assigned label".
-    """
-    p = df["classification_confidence"]
-    is_hb = df["is_hummingbird"].astype(bool)
-    return pd.Series(np.where(is_hb, p, 1.0 - p), index=df.index)
+    """Return the classifier's confidence in its *predicted* class."""
+    return classifier_certainty(df)
 
 
 # ---------------------------------------------------------------------------
@@ -110,17 +102,12 @@ def compute_summary(
         "hummingbird_rate": round(n_hb / n_total, 4) if n_total else 0.0,
         "mean_detection_conf": round(float(df["detection_confidence"].mean()), 4),
         "median_detection_conf": round(float(df["detection_confidence"].median()), 4),
-        "mean_classification_conf": round(
-            float(df["classification_confidence"].mean()), 4
-        ),
-        "median_classification_conf": round(
-            float(df["classification_confidence"].median()), 4
-        ),
     }
 
     # Classifier certainty: confidence in the *predicted* class (see
-    # _classifier_certainty).  Raw classification_confidence is the
-    # hummingbird-class probability, so it is also reported split by class.
+    # classifier_certainty).  The raw classification_confidence is the
+    # hummingbird-class probability, so its mean across mixed classes is not a
+    # quality metric and is not reported; it appears only split by class.
     certainty = _classifier_certainty(df)
     summary["mean_classifier_certainty"] = round(float(certainty.mean()), 4)
     summary["median_classifier_certainty"] = round(float(certainty.median()), 4)
@@ -143,7 +130,9 @@ def compute_summary(
     if "is_suspected_duplicate" in df.columns:
         n_sus = int(df["is_suspected_duplicate"].sum())
         summary["suspected_duplicate_detections"] = n_sus
-        summary["suspected_duplicate_rate"] = round(n_sus / n_total, 4) if n_total else 0.0
+        summary["suspected_duplicate_rate"] = (
+            round(n_sus / n_total, 4) if n_total else 0.0
+        )
 
     return summary
 
@@ -154,7 +143,7 @@ def compute_per_camera(
     """Return a per-camera breakdown DataFrame.
 
     Columns: camera, total_detections, hummingbird_detections,
-    hummingbird_rate, mean_detection_conf, mean_classification_conf,
+    hummingbird_rate, mean_detection_conf, mean_classifier_certainty,
     blank_images, efficiency (bird photos / total photos), photos_with_birds.
 
     When *total_images* is None, the total image count is resolved from
@@ -174,15 +163,10 @@ def compute_per_camera(
         }
     )
     result["hummingbird_rate"] = (
-        (result["hummingbird_detections"] / total).round(4)
-        if len(result) > 0
-        else 0.0
+        (result["hummingbird_detections"] / total).round(4) if len(result) > 0 else 0.0
     )
     result["mean_detection_conf"] = grouped["detection_confidence"].mean().round(4)
-    result["mean_classification_conf"] = (
-        grouped["classification_confidence"].mean().round(4)
-    )
-    # Certainty in the *predicted* class — raw classification_confidence is the
+    # Certainty in the *predicted* class.  Raw classification_confidence is the
     # hummingbird probability, so its per-camera mean is misleading when a
     # camera saw mostly "other" birds (a perfect classifier would score ~0).
     certainty_df = df.assign(_certainty=_classifier_certainty(df))
@@ -204,9 +188,11 @@ def compute_per_camera(
     # If per-camera blank info is stored in attrs, use it.
     blank_map = df.attrs.get("blank_per_camera")
     if blank_map is not None:
-        result["blank_images"] = result.index.map(
-            lambda c: blank_map.get(c, blank_map.get("Unknown", 0))
-        ).fillna(0).astype(int)
+        result["blank_images"] = (
+            result.index.map(lambda c: blank_map.get(c, blank_map.get("Unknown", 0)))
+            .fillna(0)
+            .astype(int)
+        )
     elif total_photos > 0:
         # Fallback: estimate from global blank count.
         global_blanks = df.attrs.get("blank_images", 0)
@@ -225,8 +211,8 @@ def compute_per_camera(
 
     total_per_cam = result["photos_with_birds"] + result["blank_images"]
     result["efficiency"] = (
-        (result["photos_with_birds"] / total_per_cam.replace(0, pd.NA)).round(4)
-    )
+        result["photos_with_birds"] / total_per_cam.replace(0, pd.NA)
+    ).round(4)
 
     # Fill NaN camera with "Unknown" for display clarity
     result.index = result.index.fillna("Unknown").astype(str)
@@ -418,9 +404,7 @@ def generate_report(df: pd.DataFrame, cfg: dict | None = None) -> str:
     lines.append(f"  Total bird detections   : {summary['total_detections']:>8}")
     lines.append(f"  Hummingbird detections  : {summary['hummingbird_detections']:>8}")
     lines.append(f"  Other bird detections   : {summary['other_detections']:>8}")
-    lines.append(
-        f"  Hummingbird rate        : {summary['hummingbird_rate']:>8.2%}"
-    )
+    lines.append(f"  Hummingbird rate        : {summary['hummingbird_rate']:>8.2%}")
     lines.append("")
 
     # --- Duplicates ---
@@ -438,9 +422,7 @@ def generate_report(df: pd.DataFrame, cfg: dict | None = None) -> str:
         lines.append(
             f"  Photos with birds       : {sus_dup['total_photos_with_birds']:>8}"
         )
-        lines.append(
-            f"  Kept photos             : {sus_dup['kept_photos']:>8}"
-        )
+        lines.append(f"  Kept photos             : {sus_dup['kept_photos']:>8}")
         lines.append(
             f"  Suspected duplicates    : {sus_dup['suspected_duplicate_photos']:>8}"
             f"  ({sus_dup['photo_duplicate_rate']:.2%})"
@@ -513,13 +495,8 @@ def generate_report(df: pd.DataFrame, cfg: dict | None = None) -> str:
                     f" {int(row.get('blank_images', 0)):>7d}"
                     f" {row.get('efficiency', 0):>6.1%} "
                 )
-            certainty = row.get(
-                "mean_classifier_certainty", row["mean_classification_conf"]
-            )
-            base += (
-                f" {row['mean_detection_conf']:>8.3f}"
-                f" {certainty:>10.3f}"
-            )
+            certainty = row.get("mean_classifier_certainty", float("nan"))
+            base += f" {row['mean_detection_conf']:>8.3f}" f" {certainty:>10.3f}"
             lines.append(base)
         lines.append(
             "  (Certainty = classifier confidence in its predicted class;"
@@ -562,9 +539,7 @@ def _append_bar_chart(
         hb_len = int(round(hb / max_total * bar_width)) if max_total and hb else 0
         ot_len = bar_len - hb_len
         bar = ("█" * hb_len + "░" * ot_len).ljust(bar_width)
-        lines.append(
-            f"  {label:<12s} {bar} {total:>4d}  (HB:{hb} other:{ot})"
-        )
+        lines.append(f"  {label:<12s} {bar} {total:>4d}  (HB:{hb} other:{ot})")
 
 
 # ---------------------------------------------------------------------------
@@ -606,9 +581,7 @@ def export_summary_json(
     bundle: dict[str, Any] = {
         "generated_at": datetime.now().isoformat(),
         "summary": summary,
-        "per_camera": (
-            _df_to_records(per_camera) if not per_camera.empty else {}
-        ),
+        "per_camera": (_df_to_records(per_camera) if not per_camera.empty else {}),
         "suspected_duplicates": sus_dup or {},
         "hourly_activity": _df_to_records(
             hourly.set_index("hour") if not hourly.empty else hourly,
@@ -675,7 +648,10 @@ def generate_plots(
     fig, axes = plt.subplots(1, 2, figsize=(12, 5))
     _plot_confidence_hist(axes[0], df, "detection_confidence", "Detection Confidence")
     _plot_confidence_hist(
-        axes[1], df, "classification_confidence", "Classification Confidence"
+        axes[1],
+        df.assign(_certainty=_classifier_certainty(df)),
+        "_certainty",
+        "Classifier Certainty",
     )
     fig.suptitle("Confidence Distributions", fontweight="bold")
     fig.tight_layout()
@@ -715,7 +691,13 @@ def generate_plots(
         cameras = per_camera.index.tolist()
         x = np.arange(len(cameras))
         w = 0.35
-        ax.bar(x - w / 2, per_camera["total_detections"], w, label="Total", color="#1f77b4")
+        ax.bar(
+            x - w / 2,
+            per_camera["total_detections"],
+            w,
+            label="Total",
+            color="#1f77b4",
+        )
         ax.bar(
             x + w / 2,
             per_camera["hummingbird_detections"],
