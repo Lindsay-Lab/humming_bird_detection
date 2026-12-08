@@ -199,7 +199,7 @@ the user guide describes every step and every output column.
   rates = visits per camera-day, 95 % interval by bootstrap over days.
 - Visits (Q1, user agreed 2026-12-07): hummingbird photos form bursts only with
   hummingbird photos (`deduplication.split_by_hummingbird: true`).
-- Weights are hosted as assets of the GitHub release `models-v1` of the lab
+- Weights are hosted as assets of the GitHub release `models-v1` of the lab (dec-14889330)
   repository (user, 2026-12-08). Licences, most permissive possible per
   component: code and classifier MIT; detectors AGPL-3.0 (derivative of
   Ultralytics' AGPL-3.0 weights, so no more permissive licence is allowed).
