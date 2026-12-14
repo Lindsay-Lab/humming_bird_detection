@@ -283,6 +283,14 @@ def test_direct_pass_uses_imgsz():
     assert d._model.call_args.kwargs["imgsz"] == 960
 
 
+def test_direct_pass_passes_threshold_to_yolo():
+    """YOLO's own conf floor (0.25) must not override a lower threshold."""
+    d = _grid_detector(confidence_threshold=0.1)
+    d._model.return_value = _make_results([[10.0, 20.0, 100.0, 200.0, 0.8, 14.0]])
+    d.detect(np.zeros((100, 100, 3), dtype=np.uint8))
+    assert d._model.call_args.kwargs["conf"] == 0.1
+
+
 def test_sahi_fallback_uses_grid_tiles_and_skips_standard_pred():
     """SAHI runs only after an empty direct pass, with grid tiles and no repeated full pass."""
     d = _grid_detector((3, 2), 0.2)

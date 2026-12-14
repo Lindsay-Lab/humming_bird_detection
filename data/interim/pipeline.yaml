@@ -14,7 +14,8 @@ detector:
                            # (e.g. "yolo11x.pt" COCO with bird_class_id 14)
   model_dir: "models/YOLO"
   bird_class_id: 0         # 0 for the 1-class fine-tuned detector; 14 for COCO models
-  confidence_threshold: 0.2  # TUNABLE: outcome changes little between 0.1 and 0.4
+  confidence_threshold: 0.25 # TUNABLE. Releases up to v1 said 0.2, but YOLO's internal floor of
+                           # 0.25 applied, so 0.25 reproduces their results (fixed 2026-12-15)
   imgsz: 640               # YOLO input size; the detector was trained at 640
   slice_grid: null         # SAHI fallback as [cols, rows] tiles; keep null with the fine-tuned
                            # detector (tiles cause many false positives on blank photos).

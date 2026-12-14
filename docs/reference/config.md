@@ -18,7 +18,7 @@ All settings live in `data/interim/pipeline.yaml`. Values marked **TUNABLE** are
 | `model` | str or `null` | `null` | Explicit detector weight file in `models/YOLO/`. When set, it replaces `architecture`/`num_seeds`, e.g. a COCO model (`yolo11x.pt`) with `bird_class_id: 14`. |
 | `model_dir` | str | `"models/YOLO"` | Directory of the detector weights, relative to the project root. |
 | `bird_class_id` | int | `0` | Class index of "bird": `0` for the released 1-class detector, `14` for COCO models. |
-| `confidence_threshold` | float | `0.2` | **TUNABLE.** Minimum detector confidence. With the released detector the results change little between 0.1 and 0.4 ([evaluation](detector-evaluation.md)). |
+| `confidence_threshold` | float | `0.25` | **TUNABLE.** Minimum detector confidence. Up to release v1 the configured 0.2 had no effect: YOLO applied its own floor of 0.25, so the evaluation's thresholds below 0.25 all scored as 0.25 ([evaluation](detector-evaluation.md)). Since 2026-12-15 the configured value is passed to YOLO; 0.25 reproduces the v1 results. |
 | `imgsz` | int | `640` | Detector input size in pixels; the released detector was trained at 640. Larger values lowered recall on close birds. |
 | `slice_grid` | `[cols, rows]` or `null` | `null` | SAHI tiled fallback, run only when the whole-photo pass finds no bird. **Keep `null` with the released detector:** tiles cause many false detections on blank photos. `[3, 2]` helped COCO models find small, distant birds. The `--no-tiling` option forces `null`. |
 | `slice_size` | int or `null` | `null` | Legacy fixed tile size in pixels; ignored when `slice_grid` is set. |

@@ -359,6 +359,12 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   and adds seconds. EXIF `Flash` = 1 on 84 of 6531 camera-01 photos, all at
   06 h and 21 h (night/dawn). Median gap between photos of one card: 2 s;
   75 % of gaps ≤ 30 s, 85 % ≤ 60 s.
+- The detector threshold below 0.25 had no effect: Ultralytics applies its
+  default `conf=0.25` unless `conf` is passed, and `_detect_direct` did not
+  pass it (measured on 01_WSCT7252: boxes at 0.027 and 0.062 appear only with
+  `conf=0.01`). So the F10 sweep below 0.25 scored 0.25 every time, and the
+  shipped 0.2 acted as 0.25. Fixed 2026-12-15: the threshold is passed, and
+  `pipeline.yaml` says 0.25 to keep v1 results.
 - Background filter on 81 local camera-01 boxes (V3 defaults, 2026-12-15):
   it removes the wall edge (7252_1) and a dark strip (1911), changed fraction
   0.0. Feeder glass (0.35) and shadow blobs (0.20–0.38) stay: the feeder
