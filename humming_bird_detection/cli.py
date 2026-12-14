@@ -102,7 +102,7 @@ def cli(log_level: str) -> None:
     "--no-deduplication",
     is_flag=True,
     default=False,
-    help="Skip motion-event duplicate-flagging post-processing.",
+    help="Skip grouping photos into visits (visits.csv, is_duplicate).",
 )
 @click.option(
     "--no-suspected-duplicates",
@@ -204,6 +204,7 @@ def detect(
     # won't add them when the user asked to skip.
     if no_deduplication:
         cfg.pop("deduplication", None)
+        cfg.pop("visits", None)
     if no_suspected_duplicates:
         cfg.pop("suspected_duplicates", None)
 
@@ -247,6 +248,8 @@ def detect(
             "report": "report.txt",
             "run_record": "run.json",
         }
+        if df.attrs.get("visits_csv"):
+            outputs["visits"] = "visits.csv"
         if dashboard:
             outputs["dashboard"] = "dashboard.html"
         record = build_run_record(

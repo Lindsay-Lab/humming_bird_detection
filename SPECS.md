@@ -415,7 +415,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_metadata.py tests/test_docs_columns.py -q
 
-- [ ] **V2 · Configurable visit rule and visit table** — a `visits` config
+- [x] **V2 · Configurable visit rule and visit table** — a `visits` config
   section replaces `deduplication`: `rule` (gap | window), `max_gap_seconds`,
   `max_duration_seconds`, `split_by_hummingbird`, and the visit-level call
   `hummingbird_rule` (any | majority | mean_p) with `min_photos`. Photos of one

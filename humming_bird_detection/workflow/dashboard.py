@@ -11,9 +11,8 @@ Statistical choices
 * **Photos are not an effort measure.** The cameras fire on motion, so wind
   moving the feeder produces photos. No statistic divides by photos taken.
 * **Visit** = a hummingbird photo with ``is_duplicate = False``: the first
-  hummingbird photo of a burst, per camera (window ``deduplication.window_seconds``).
-  With minute-precision timestamps and a window under 60 s this is one visit
-  per camera and clock minute with a hummingbird.
+  hummingbird photo of a visit, per camera, as formed by the ``visits``
+  configuration (``workflow/visits.py``; default: photos at most 60 s apart).
 * **Effort** = camera deployment time, taken as the span from a camera's
   first to its last photo, counted in camera-hours. Assumes the camera worked
   throughout that span; a camera that stopped mid-span would lower the rates.

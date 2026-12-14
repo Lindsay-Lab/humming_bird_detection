@@ -60,12 +60,26 @@ Used by `scripts/train_classifier.py` and overridable via CLI flags.
 | `val_split` | float | `0.2` | Fraction of data reserved for validation (when val_dir is not supplied). |
 | `early_stopping_patience` | int | `5` | Stop training if val loss does not improve for this many epochs. |
 
-## `deduplication`
+## `visits`
+
+Groups the bird photos of each camera into visits (`visits.csv`, `is_duplicate`,
+`visit_id`). See [Visits](outputs.md#visits).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `window_seconds` | int | `18` | **TUNABLE.** Photos taken within this many seconds after the first photo of a burst, by the same camera, are flagged `is_duplicate`. Timestamps have minute precision, so any value under 60 means one visit per camera and minute. |
-| `split_by_hummingbird` | bool | `true` | Hummingbird photos form bursts only with other hummingbird photos, and other-bird photos only with each other, so a photo of another bird cannot absorb a hummingbird visit. `false` restores the older rule (any bird photo starts a burst). |
+| `rule` | str | `"gap"` | **TUNABLE.** `gap`: a photo joins the current visit when it is at most `max_gap_seconds` after the visit's previous photo. `window`: at most `window_seconds` after the visit's first photo. |
+| `max_gap_seconds` | number | `60` | **TUNABLE.** Gap rule. On camera 1 the median gap between consecutive photos was 2 s and 85 % of gaps were ≤ 60 s. |
+| `max_duration_seconds` | number or null | `null` | Gap rule: a visit never lasts longer than this; `null` = no cap. |
+| `window_seconds` | number | `18` | Window rule only. |
+| `fallback_rule` | str | `"window"` | Rule for comparisons involving a photo without EXIF capture time (minute precision from the strip). |
+| `fallback_seconds` | number | `59` | Limit of the fallback rule. Window 59 s = one visit per camera-minute. |
+| `split_by_hummingbird` | bool | `true` | Hummingbird photos form visits only with hummingbird photos, other-bird photos only with each other. |
+| `hummingbird_rule` | str | `"any"` | **TUNABLE.** When a visit is a hummingbird visit: `any` (≥ `min_photos` hummingbird photos), `majority` (more than half of its photos), `mean_p` (mean of each photo's highest P(hummingbird) ≥ `p_threshold`). Matters only with `split_by_hummingbird: false`, where one visit can hold photos of both kinds. |
+| `min_photos` | int | `1` | **TUNABLE.** A visit with fewer photos is never a hummingbird visit. `2` suppresses single-frame false positives, and loses single-frame visits. |
+| `p_threshold` | number | `classifier.confidence_threshold` | Threshold of the `mean_p` rule. |
+
+A config with the older `deduplication` section (`window_seconds`,
+`split_by_hummingbird`) still loads; it maps to `rule: window`.
 
 ## `suspected_duplicates`
 

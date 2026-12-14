@@ -6,6 +6,7 @@
 |---|---|
 | `photos.csv` | one row per photo, **including photos without birds** |
 | `detections.csv` | one row per detected bird |
+| `visits.csv` | one row per visit: bird photos of one camera close in time |
 | `dashboard.html` | overview of the run: key figures, charts, review gallery. Self-contained; opens offline |
 | `report.txt` | the text summary printed at the end of the run |
 | `run.json` | provenance: software, model files and checksums, full configuration, timing, counts, warnings |
@@ -51,7 +52,8 @@ measure of effort, because the cameras fire on any movement (see
 | `max_detection_conf` | number 0–1 | highest detector confidence in the photo |
 | `mean_classifier_certainty` | number 0.5–1 | mean certainty of the classifier in the label it gave (1 = fully certain, 0.5 = undecided), over the birds in the photo |
 | `max_classifier_certainty` | number 0.5–1 | highest such certainty in the photo |
-| `is_duplicate` | true/false | the photo belongs to a burst that started with an earlier photo: same camera, same kind (hummingbird or other bird), within the burst window (default 18 s). See [Duplicates](#duplicates) |
+| `is_duplicate` | true/false | the photo belongs to a visit that started with an earlier photo. See [Visits](#visits) |
+| `visit_id` | text | the visit the photo belongs to (`<camera>\|<stream>\|<number>`, joins with `visits.csv`); empty for blank photos |
 | `is_suspected_duplicate` | true/false | within one camera and clock minute, several photos show the same number of hummingbirds and other birds; all but ⌈N/3⌉ of them are flagged |
 
 ### Photo status
@@ -80,7 +82,30 @@ One row per detected bird. A photo without birds has no row here.
 | `is_hummingbird` | true/false | `classification_confidence` ≥ `classifier.confidence_threshold` (default 0.5) |
 | `ocr_repairs` | text | as in `photos.csv` |
 | `is_duplicate` | true/false | as in `photos.csv` (the same value for every bird in a photo) |
+| `visit_id` | text | as in `photos.csv` |
 | `is_suspected_duplicate` | true/false | as in `photos.csv` |
+
+## `visits.csv`
+
+One row per visit. A visit is a run of bird photos of one camera close in time,
+formed by the rule in the `visits` configuration (see [Visits](#visits)).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `visit_id` | text | `<camera>\|<stream>\|<number>`; joins with `photos.csv` and `detections.csv` |
+| `camera` | text | camera name from the metadata strip |
+| `stream` | text | `hummingbird` or `other` with `visits.split_by_hummingbird: true`; else `bird` |
+| `start`, `end` | ISO time | capture time of the first and last photo |
+| `duration_seconds` | number | `end` − `start` |
+| `n_photos` | integer | photos in the visit |
+| `n_hummingbird_photos` | integer | of these, photos with a bird classified as hummingbird |
+| `max_p_hummingbird` | number 0–1 | highest P(hummingbird) of any bird in the visit |
+| `mean_p_hummingbird` | number 0–1 | mean over photos of each photo's highest P(hummingbird) |
+| `is_hummingbird_visit` | true/false | the visit counts as a hummingbird visit under `visits.hummingbird_rule` and `visits.min_photos` |
+| `rule` | text | rule that joined its photos: `gap`, `window`, `fallback` (photos timed by OCR only), combined with `+`; empty for a one-photo visit |
+| `time_source` | text | `exif` if every photo had an EXIF time, else `ocr` |
+| `light` | text | most common `light` of its photos |
+| `first_photo` | text | file name of the visit's first photo |
 
 ## `run.json`
 
@@ -99,19 +124,29 @@ One row per detected bird. A photo without birds has no row here.
 
 ## Notes
 
-### Duplicates
+### Visits
 
 Camera traps take bursts of photos, so one visit usually yields several
-photos. `is_duplicate` marks every photo after the first of its burst: taken
-within `deduplication.window_seconds` of the burst's first photo, by the same
-camera. Photos with a hummingbird form bursts only with other hummingbird
-photos, and photos of other birds only with each other
-(`deduplication.split_by_hummingbird`). The dashboard counts a hummingbird
-**visit** as a hummingbird photo with `is_duplicate = false`.
+photos. The `visits` configuration groups the bird photos of each camera:
 
-Timestamps have minute precision, so with the default 18 s window every
-camera-minute with a hummingbird is one visit. The rule does not check whether
-the photos show the same bird.
+- `rule: gap` (default): a photo joins the current visit when it was taken at
+  most `max_gap_seconds` (default 60 s) after the visit's previous photo, and,
+  if `max_duration_seconds` is set, at most that long after its first photo.
+- `rule: window`: a photo joins when it was taken at most `window_seconds`
+  after the visit's first photo (the rule before this release).
+- Photos without an EXIF capture time carry only the minute from the
+  metadata strip. Comparisons involving such a photo use `fallback_rule` and
+  `fallback_seconds` (default: window 59 s, one visit per camera-minute).
+
+With `split_by_hummingbird: true` (default), hummingbird photos form visits
+only with other hummingbird photos, and photos of other birds only with each
+other. `is_duplicate` marks every photo of a visit after its first. The
+dashboard counts a hummingbird **visit** as a hummingbird photo with
+`is_duplicate = false`. The rule does not check whether the photos show the
+same bird.
+
+A configuration with the older `deduplication` section still works: it maps
+to `rule: window` with its `window_seconds`.
 
 ### OCR repairs
 

@@ -25,6 +25,7 @@ from humming_bird_detection.workflow.postprocessing import (
     apply_postprocessors,
     build_postprocessors,
 )
+from humming_bird_detection.workflow.visits import assign_visits, visit_config
 
 logger = logging.getLogger(__name__)
 
@@ -459,6 +460,24 @@ def process_directory(
 
     df = pd.DataFrame(records, columns=_RECORD_FIELDS if not records else None)
     df = apply_postprocessors(df, build_postprocessors(cfg))
+    # --- Photo-level table and visits (V2), before the bird table is written,
+    # so visit ids and duplicate flags reach both tables ---
+    photos_df = build_photo_table(photos, df)
+    vc = visit_config(cfg)
+    visits_path = None
+    if vc is not None:
+        photos_df, visits_df = assign_visits(photos_df, df, vc)
+        flags = photos_df.set_index(photos_df["filename"].astype(str))
+        if not df.empty:
+            key = df["filename"].astype(str)
+            df["visit_id"] = key.map(flags["visit_id"])
+            df["is_duplicate"] = key.map(flags["is_duplicate"]).astype(bool)
+        else:
+            df["visit_id"] = pd.Series(dtype=object)
+            df["is_duplicate"] = pd.Series(dtype=bool)
+        visits_path = _visits_path(photos_csv)
+        visits_df.to_csv(visits_path, index=False)
+        df.attrs["visits_csv"] = str(visits_path)
     df.attrs["total_images"] = total_images
     df.attrs["blank_images"] = blank_count
 
@@ -472,7 +491,6 @@ def process_directory(
     )
 
     # --- Photo-level CSV: every photo, with bird counts and flags joined in ---
-    photos_df = build_photo_table(photos, df)
     photos_df.to_csv(photos_csv, index=False)
     df.attrs["photos_csv"] = str(photos_csv)
     logger.info("Photo table written to %s (%d photos)", photos_csv, len(photos_df))
@@ -485,6 +503,16 @@ def process_directory(
             logger.debug("Could not remove partial file %s", path)
 
     return df
+
+
+def _visits_path(photos_csv: Path) -> Path:
+    """visits.csv next to photos.csv (``x_per_photo.csv`` -> ``x_visits.csv``)."""
+    name = photos_csv.name
+    if name == "photos.csv":
+        return photos_csv.with_name("visits.csv")
+    if "_per_photo" in name:
+        return photos_csv.with_name(name.replace("_per_photo", "_visits"))
+    return photos_csv.with_name(photos_csv.stem + "_visits.csv")
 
 
 def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:

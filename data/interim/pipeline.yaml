@@ -53,10 +53,20 @@ training:
   val_split: 0.2
   early_stopping_patience: 5
 
-deduplication:
-  window_seconds: 18       # records <= this many seconds after a burst's first photo are duplicates;
-                           # with minute timestamps, < 60 means one visit per camera-minute
-  split_by_hummingbird: true  # hummingbird photos form bursts only with hummingbird photos
+visits:                    # photos of one camera close in time form one visit (visits.csv)
+  rule: "gap"              # TUNABLE: gap = each photo within max_gap_seconds of the previous one;
+                           # window = within window_seconds of the visit's first photo
+  max_gap_seconds: 60      # TUNABLE: gap rule. Camera 1: median gap between photos 2 s, 85 % <= 60 s
+  max_duration_seconds: null  # gap rule: optional cap on a visit's length (null = none)
+  window_seconds: 18       # window rule only
+  fallback_rule: "window"  # for photos timed by the OCR strip only (minute precision, no EXIF):
+  fallback_seconds: 59     # window 59 s = one visit per camera-minute
+  split_by_hummingbird: true  # hummingbird photos form visits only with hummingbird photos
+  hummingbird_rule: "any"  # TUNABLE: visit is a hummingbird visit if any | majority of its photos
+                           # has one, or mean_p: mean photo P(hummingbird) >= classifier threshold.
+                           # Only matters with split_by_hummingbird: false
+  min_photos: 1            # TUNABLE: fewer photos never make a hummingbird visit (2 suppresses
+                           # single-frame false positives, at the cost of single-frame visits)
 
 suspected_duplicates:
   window_seconds: 60       # TUNABLE: group photos within this many seconds;

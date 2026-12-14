@@ -357,19 +357,16 @@ def build_postprocessors(cfg: dict) -> list[PostProcessor]:
 
     Currently registered post-processors:
 
-    ``deduplication`` section present
-        :func:`flag_duplicates` with ``window_seconds`` from config.
+    Duplicate flags (``is_duplicate``) and visits are no longer a
+    post-processor: :func:`humming_bird_detection.workflow.visits.assign_visits`
+    sets them on the photo table (SPECS.md V2), reading the ``visits`` section
+    or, for older configs, ``deduplication``.
 
     ``suspected_duplicates`` section present
         :func:`flag_suspected_duplicates` with ``window_seconds`` from config
         (default 60, grouping photos within the same clock minute).
     """
     processors: list[PostProcessor] = []
-
-    if "deduplication" in cfg:
-        window = float(cfg["deduplication"]["window_seconds"])
-        split = bool(cfg["deduplication"].get("split_by_hummingbird", True))
-        processors.append(lambda df, w=window, s=split: flag_duplicates(df, w, s))
 
     if "suspected_duplicates" in cfg:
         window = float(cfg["suspected_duplicates"].get("window_seconds", 60))
