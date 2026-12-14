@@ -75,6 +75,7 @@ nav:
       - Prepare training data: how-to/prepare-training-data.md
       - Release new model weights: how-to/release-models.md
       - Label new data for evaluation: how-to/label-new-data.md
+      - Train and evaluate the v2 models: how-to/train-v2-models.md
   - Training Reports:
       - Overview: training-reports/index.md
       - 20260430_193523: training-reports/hummingbird_classifier_20260430_193523.md

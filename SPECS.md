@@ -588,14 +588,42 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_evaluate_visits.py -q
 
-- [ ] **V11 · Choose, adopt and report** — run V10 on the V8 test set for
-  the V6 classifiers, the V7 probes, and the V9 detectors; adopt the
-  configuration that meets the targets; update `pipeline.yaml`, the model
-  card and the evaluation report.
+- [ ] **V6b · Run the visit evaluation on the cluster** — after V6 (and V7),
+  run `scripts/evaluate_visits.slurm` with `TAG=v1`
+  (`CLASSIFIER=hbd_hummingbird_classifier_v1.pt`) and `TAG=v2`
+  (`CLASSIFIER=hbd_hummingbird_classifier_v2.pt`); copy `reports/visit_eval_*`
+  back. The v1 numbers are optimistic: its random crop split put validation
+  frames into its training.
+  *Exit:* `reports/visit_eval_v1/` and `reports/visit_eval_v2/` exist locally.
+  touches: reports/visit_eval_*/**
+  depends: V6, V10
+  model: user
+  needs: work
+  verify: manual: reports/visit_eval_v1/visit_eval.json and reports/visit_eval_v2/visit_eval.json exist
+
+- [ ] **V11 · Choose, adopt and report (delivery)** — from the V6b reports
+  and the V7 probe metrics, adopt the classifier, detection and hummingbird
+  thresholds and `visits.min_photos` that maximise visit precision at visit
+  recall ≥ 0.99 on the Roboflow validation split; add the v2 classifier to the
+  registry (URL, SHA-256); update `pipeline.yaml`, the model card and the
+  evaluation report. States plainly that these numbers share cameras with
+  training and that held-out numbers wait for V8b.
   *Exit:* the report names the adopted models, thresholds, visit rule and
   filter setting, with visit recall and precision and their intervals.
-  touches: data/interim/pipeline.yaml, docs/reference/model-card.md, docs/reference/detector-evaluation.md
-  depends: V6, V7, V9, V10, V12
+  touches: data/interim/pipeline.yaml, humming_bird_detection/models/registry.json, docs/reference/model-card.md, docs/reference/detector-evaluation.md
+  depends: V6b, V7, V12
   model: claude-sonnet-5-5
   review: yes
-  verify: manual: docs/reference/detector-evaluation.md reports visit recall ≥ 0.99 and precision ≥ the V0 floor with 95 % intervals for the adopted configuration
+  verify: manual: docs/reference/detector-evaluation.md reports visit recall and precision with 95 % intervals on the Roboflow validation split for the adopted configuration
+
+- [ ] **V13 · After delivery: held-out evaluation and detector retraining** —
+  score the delivered workflow on the biologist's V8b labels (V10); add the
+  labelled hard negatives to the detector data and retrain (V9); readopt if
+  the held-out numbers improve.
+  *Exit:* the evaluation report holds held-out visit recall and precision
+  with 95 % intervals.
+  touches: docs/reference/detector-evaluation.md, data/interim/pipeline.yaml
+  depends: V8b, V9, V11
+  model: claude-sonnet-5-5
+  review: yes
+  verify: manual: docs/reference/detector-evaluation.md reports held-out visit recall and precision with 95 % intervals
