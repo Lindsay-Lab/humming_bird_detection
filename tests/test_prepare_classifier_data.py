@@ -191,3 +191,17 @@ def test_no_bird_cap(tmp_path):
         assert neg <= int(0.5 * birds)
         on_disk = len(list((out / split / "no_bird").glob("*.jpg")))
         assert on_disk == neg
+
+
+@pytest.mark.parametrize("cols,rows", [(1, 1), (2, 1), (3, 2), (4, 3)])
+def test_tile_windows_cover_frame(cols, rows):
+    w, h = 8432, 4624
+    tiles = pcd.tile_windows(w, h, cols, rows, 0.2)
+    assert len(tiles) == cols * rows
+    assert min(t[0] for t in tiles) == 0 and max(t[2] for t in tiles) == w
+    assert min(t[1] for t in tiles) == 0 and max(t[3] for t in tiles) == h
+    # neighbouring tiles overlap
+    if cols > 1:
+        xs = sorted({t[0] for t in tiles})
+        tw = tiles[0][2] - tiles[0][0]
+        assert all(b - a < tw for a, b in zip(xs, xs[1:]))

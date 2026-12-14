@@ -371,6 +371,11 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   swings and its liquid level changes. The lowest real bird was a grackle on
   the lawn at 0.093, so the 0.05 threshold dropped no bird. The filter stays
   off by default; it is not the main lever.
+- Mining no_bird boxes on the detectors' own training frames finds almost
+  nothing at full-frame scale (15 boxes on 946 camera-01 frames). On a 3 × 2
+  tile grid it finds 0.6 per frame (80-frame sample), and they are the
+  structured false positives: feeder perches, feeder base, glass, wall edges,
+  a shadow. `prepare_classifier_data.py` mines on tiles by default.
 - Part `-004` of the camera-01 download lies in
   `data/raw/roboflow_v4_labels/` instead of `data/raw/`.
 

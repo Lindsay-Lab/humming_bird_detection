@@ -49,6 +49,7 @@ import csv
 import hashlib
 import importlib.util
 import json
+import math
 import random
 import sys
 from collections import Counter
@@ -153,29 +154,61 @@ def class_of(label_name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-class Miner:
-    """Runs one or more YOLO weight files and returns the union of their boxes."""
+def tile_windows(
+    w: int, h: int, cols: int, rows: int, overlap: float = 0.2
+) -> list[tuple[int, int, int, int]]:
+    """(x1, y1, x2, y2) of a cols × rows grid of tiles with *overlap* that covers w × h."""
+    tw = min(w, math.ceil(w / (cols - (cols - 1) * overlap)))
+    th = min(h, math.ceil(h / (rows - (rows - 1) * overlap)))
+    xs = [round(i * (w - tw) / (cols - 1)) if cols > 1 else 0 for i in range(cols)]
+    ys = [round(j * (h - th) / (rows - 1)) if rows > 1 else 0 for j in range(rows)]
+    return [(x, y, x + tw, y + th) for y in ys for x in xs]
 
-    def __init__(self, weights: list[Path], conf: float, imgsz: int, device: str):
+
+class Miner:
+    """Runs one or more YOLO weight files and returns the union of their boxes.
+
+    With *tiles* = (cols, rows) every model also runs on each tile of that
+    grid.  Detectors find few false positives on their own training frames
+    at full-frame scale; on tiles (objects look larger) they find many more,
+    as the F10 evaluation showed (14–60 per blank photo set), and these are
+    the structured false positives (feeder parts, shadows, edges) the
+    classifier must learn to reject.
+    """
+
+    def __init__(
+        self,
+        weights: list[Path],
+        conf: float,
+        imgsz: int,
+        device: str,
+        tiles: tuple[int, int] | None = None,
+    ):
         from ultralytics import YOLO  # noqa: PLC0415
 
         self.models = [YOLO(str(w)) for w in weights]
         self.conf, self.imgsz, self.device = conf, imgsz, device
+        self.tiles = tuple(tiles) if tiles else None
+
+    def _run(self, m, image, dx: int = 0, dy: int = 0):
+        r = m(
+            image, conf=self.conf, imgsz=self.imgsz, device=self.device, verbose=False
+        )[0]
+        if r.boxes is None:
+            return []
+        return [
+            ((int(x1) + dx, int(y1) + dy, int(x2) + dx, int(y2) + dy), float(c))
+            for x1, y1, x2, y2, c, _ in r.boxes.data.tolist()
+        ]
 
     def __call__(self, image) -> list[tuple[tuple[int, int, int, int], float]]:
         out = []
+        h, w = image.shape[:2]
+        windows = tile_windows(w, h, *self.tiles) if self.tiles else []
         for m in self.models:
-            r = m(
-                image,
-                conf=self.conf,
-                imgsz=self.imgsz,
-                device=self.device,
-                verbose=False,
-            )[0]
-            if r.boxes is None:
-                continue
-            for x1, y1, x2, y2, c, _ in r.boxes.data.tolist():
-                out.append(((int(x1), int(y1), int(x2), int(y2)), float(c)))
+            out += self._run(m, image)
+            for x1, y1, x2, y2 in windows:
+                out += self._run(m, image[y1:y2, x1:x2], x1, y1)
         return out
 
 
@@ -428,6 +461,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="YOLO weights for mining no_bird boxes (none: random patches only)",
     )
     ap.add_argument("--mine-conf", type=float, default=0.05)
+    ap.add_argument(
+        "--mine-tiles",
+        type=int,
+        nargs=2,
+        default=[3, 2],
+        metavar=("COLS", "ROWS"),
+        help="also mine on this tile grid (0 0: full frame only)",
+    )
     ap.add_argument("--mine-review-conf", type=float, default=0.5)
     ap.add_argument("--mined-per-frame", type=int, default=5)
     ap.add_argument("--random-per-blank", type=int, default=2)
@@ -455,7 +496,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     miner = (
-        Miner(args.detector, args.mine_conf, args.imgsz, args.device)
+        Miner(
+            args.detector,
+            args.mine_conf,
+            args.imgsz,
+            args.device,
+            tiles=tuple(args.mine_tiles) if min(args.mine_tiles) > 0 else None,
+        )
         if args.detector
         else None
     )
