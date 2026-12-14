@@ -513,7 +513,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_train_probe.py -q -m integration
 
-- [ ] **V8 · Pre-label export and leakage check** — `scripts/export_prelabels.py`
+- [x] **V8 · Pre-label export and leakage check** — `scripts/export_prelabels.py`
   exports pipeline boxes of chosen cameras and dates as Roboflow-importable
   YOLO labels (3 classes) and checks by perceptual hash that no frame
   duplicates a Roboflow training frame. The biologist uses it in V8b.
