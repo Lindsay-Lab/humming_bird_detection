@@ -559,7 +559,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   needs: ruling
   verify: manual: "Settled" names the pre-delivery evaluation labels
 
-- [ ] **V10 · Visit-level evaluation** — `evaluate_detector.py score` reads
+- [x] **V10 · Visit-level evaluation** — `evaluate_detector.py score` reads
   box labels and reports box metrics per class, photo metrics, and visit
   recall and precision with Wilson 95 % intervals and the rule-of-three bound;
   per camera and per light regime; with and without the background filter;
@@ -569,10 +569,13 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   validation split, via the detection manifest).
   *Exit:* tests on a synthetic label set check each metric and interval
   against hand-computed values, for both label sources.
-  touches: scripts/evaluate_detector.py, tests/test_evaluate_detector.py
+  Implemented as `scripts/evaluate_visits.py` (stage + score) and
+  `scripts/evaluate_visits.slurm`; `evaluate_detector.py` keeps the F9 caches.
+  The background filter is compared by scoring two runs (filter on, off).
+  touches: scripts/evaluate_visits.py, scripts/evaluate_visits.slurm, tests/test_evaluate_visits.py
   depends: V2, V3, V5
   model: claude-sonnet-5-5
-  verify: conda run -n humming_bird_detection pytest tests/test_evaluate_detector.py -q
+  verify: conda run -n humming_bird_detection pytest tests/test_evaluate_visits.py -q
 
 - [ ] **V11 · Choose, adopt and report** — run V10 on the V8 test set for
   the V6 classifiers, the V7 probes, and the V9 detectors; adopt the
