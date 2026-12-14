@@ -544,6 +544,9 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   share, and keeps the motion-event split. SLURM job for yolo11m × 3 seeds.
   *Exit:* tests show extra exports merged, their blanks at the set share, and
   no test frame in any split; the user's cluster run writes 3 weight files.
+  Code done 2026-12-15 (`--extra-export`, `--keep-extra-blanks`,
+  `--exclude-stems`; SLURM env `EXTRA`, `EXCLUDE`, `OUT`, `DATA`). Open: the
+  labelled new-camera frames (V8b) and the cluster run.
   touches: scripts/prepare_detection_data.py, scripts/train_detector.slurm, tests/test_prepare_detection_data.py, models/YOLO/**
   depends: V8, V12
   model: claude-sonnet-5-5

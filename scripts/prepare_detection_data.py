@@ -63,6 +63,7 @@ FULL_HEIGHT = 4896  # camera frame height at full resolution
 STRIP_PX = 272  # metadata strip height at full resolution
 HB_CLASS_NAME = "hummingbird"
 _KEY = re.compile(r"^(?P<cam>\d+)_WSCT(?P<num>\d+)", re.IGNORECASE)
+_LOOSE_KEY = re.compile(r"WSCT(?P<num>\d+)", re.IGNORECASE)
 
 
 @dataclass
@@ -76,6 +77,7 @@ class Frame:
     group: str = ""
     kind: str = ""  # hummingbird | bird | blank
     split: str = ""
+    extra: bool = False  # from an --extra-export (new cameras, hard negatives)
 
     @property
     def has_bird(self) -> bool:
@@ -118,7 +120,15 @@ def read_boxes(
     return out
 
 
-def collect_frames(export: Path, use_images: bool) -> list[Frame]:
+def collect_frames(
+    export: Path, use_images: bool, default_cam: str | None = None
+) -> list[Frame]:
+    """Frames of a YOLO export.
+
+    Names must start with ``<camera>_WSCT<number>``.  With *default_cam*
+    (extra exports), a name with only ``WSCT<number>`` is accepted and gets
+    that camera key, so its frames still group into motion events.
+    """
     names = read_names(export)
     frames = []
     for split in SPLITS_IN:
@@ -138,14 +148,33 @@ def collect_frames(export: Path, use_images: bool) -> list[Frame]:
             items = [(None, p) for p in sorted(lbl_dir.glob("*.txt"))]
         for img, lbl in items:
             m = _KEY.match(lbl.stem)
-            if m is None:
-                raise ValueError(f"No camera/WSCT number in '{lbl.stem}'")
-            frames.append(
-                Frame(
-                    img, lbl, lbl.stem, m["cam"], int(m["num"]), read_boxes(lbl, names)
-                )
-            )
+            if m is not None:
+                cam, num = m["cam"], int(m["num"])
+            else:
+                loose = _LOOSE_KEY.search(lbl.stem) if default_cam else None
+                if loose is None:
+                    raise ValueError(f"No camera/WSCT number in '{lbl.stem}'")
+                # Folder prefixes (export_prelabels joins them with "__") keep
+                # different cards apart.
+                prefix = lbl.stem[: loose.start()].rstrip("_")
+                cam = f"{default_cam}:{prefix}" if prefix else default_cam
+                num = int(loose["num"])
+            frames.append(Frame(img, lbl, lbl.stem, cam, num, read_boxes(lbl, names)))
     return frames
+
+
+def exclude_stems(path: Path | None) -> set[str]:
+    """Photo stems listed in a CSV (column 'photo' or 'filename'), e.g. a V8 test manifest."""
+    if path is None:
+        return set()
+    out = set()
+    with path.open() as fh:
+        for row in csv.DictReader(fh):
+            name = row.get("photo") or row.get("filename") or ""
+            stem = Path(name).as_posix().replace("/", "__").rsplit(".", 1)[0]
+            out.add(stem)
+            out.add(Path(name).stem)
+    return out
 
 
 def test_keys(test_labels: Path | None) -> set[tuple[str, int]]:
@@ -250,15 +279,27 @@ def split_groups(frames: list[Frame], val_fraction: float, seed: int) -> None:
 
 
 def subsample_blanks(
-    frames: list[Frame], blank_fraction: float, seed: int
+    frames: list[Frame], blank_fraction: float, seed: int, keep_extra: bool = False
 ) -> list[Frame]:
-    """Keep blank frames so they make up blank_fraction of each split."""
+    """Keep blank frames so they make up blank_fraction of each split.
+
+    With *keep_extra*, blank frames of extra exports (hard negatives: frames
+    where the released detectors fired on no bird) are all kept, on top.
+    """
     rng = random.Random(seed + 1)
     kept = []
     for split in ("train", "val"):
         birds = [f for f in frames if f.split == split and f.has_bird]
+        if keep_extra:
+            kept += [
+                f for f in frames if f.split == split and not f.has_bird and f.extra
+            ]
         blanks = sorted(
-            (f for f in frames if f.split == split and not f.has_bird),
+            (
+                f
+                for f in frames
+                if f.split == split and not f.has_bird and not (keep_extra and f.extra)
+            ),
             key=lambda f: f.name,
         )
         n_keep = min(
@@ -345,14 +386,27 @@ def build(args: argparse.Namespace) -> dict:
     use_images = not args.no_images
     frames = collect_frames(args.export, use_images)
     excluded_keys = test_keys(args.test_labels)
+    for i, extra in enumerate(args.extra_export or []):
+        for f in collect_frames(extra, use_images, default_cam=f"x{i}"):
+            f.extra = True
+            frames.append(f)
+    stems = exclude_stems(args.exclude_stems)
     n_all = len(frames)
-    frames = [f for f in frames if (f.cam, f.num) not in excluded_keys]
+    frames = [
+        f
+        for f in frames
+        if (f.extra or (f.cam, f.num) not in excluded_keys)
+        and f.name.split("_JPG.rf.")[0] not in stems
+        and f.name not in stems
+    ]
     n_excluded = n_all - len(frames)
 
     assign_groups(frames, args.max_blank_gap, args.blank_block)
     assign_kinds(frames)
     split_groups(frames, args.val_fraction, args.seed)
-    kept = subsample_blanks(frames, args.blank_fraction, args.seed)
+    kept = subsample_blanks(
+        frames, args.blank_fraction, args.seed, keep_extra=args.keep_extra_blanks
+    )
 
     out: Path = args.out
     for split in ("train", "val"):
@@ -393,6 +447,7 @@ def build(args: argparse.Namespace) -> dict:
                 "wsct": f.num,
                 "boxes_in": len(f.boxes),
                 "boxes_kept": len(rows),
+                "extra": f.extra,
             }
         )
         for b, reason in dropped:
@@ -454,7 +509,7 @@ def build(args: argparse.Namespace) -> dict:
             k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()
         },
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
     return summary
 
 
@@ -469,6 +524,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=None,
         help="CSV with a 'filename' column of held-out test frames to exclude",
+    )
+    ap.add_argument(
+        "--extra-export",
+        type=Path,
+        action="append",
+        help="additional labelled YOLO export (new cameras, hard negatives); repeatable",
+    )
+    ap.add_argument(
+        "--exclude-stems",
+        type=Path,
+        default=None,
+        help="CSV of photos to keep out of every split (e.g. the V8 test manifest)",
+    )
+    ap.add_argument(
+        "--keep-extra-blanks",
+        action="store_true",
+        help="keep every blank frame of the extra exports (hard negatives)",
     )
     ap.add_argument("--val-fraction", type=float, default=0.2)
     ap.add_argument("--blank-fraction", type=float, default=0.275)

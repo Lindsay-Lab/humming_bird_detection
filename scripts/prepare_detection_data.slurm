@@ -15,6 +15,15 @@
 #
 #   sbatch scripts/prepare_detection_data.slurm
 
+# V9 (hard negatives from new cameras): pass labelled exports and the test manifest,
+#   sbatch --export=ALL,OUT=data/processed/detection_v5,EXTRA="data/raw/amarylis_train_labels",EXCLUDE=data/interim/visit_test_labels/manifest.csv \
+#          scripts/prepare_detection_data.slurm
+OUT=${OUT:-data/processed/detection_v4}
+EXTRA_ARGS=""
+for e in ${EXTRA:-}; do EXTRA_ARGS="$EXTRA_ARGS --extra-export $e"; done
+if [ -n "${EXTRA:-}" ]; then EXTRA_ARGS="$EXTRA_ARGS --keep-extra-blanks"; fi
+if [ -n "${EXCLUDE:-}" ]; then EXTRA_ARGS="$EXTRA_ARGS --exclude-stems $EXCLUDE"; fi
+
 module purge
 mkdir -p /scratch/rg5022/Humming_Bird_Detection/logs
 
@@ -29,7 +38,7 @@ cd /scratch/rg5022/Humming_Bird_Detection
 python scripts/prepare_detection_data.py \
     --export      data/raw/roboflow_v4 \
     --test-labels data/interim/test_data_labels.csv \
-    --out         data/processed/detection_v4 \
+    --out         $OUT $EXTRA_ARGS \
     --seed        0 \
     --workers     16
 "

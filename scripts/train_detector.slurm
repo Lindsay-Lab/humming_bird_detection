@@ -24,6 +24,10 @@
 
 if [ -f ~/.wandb_api_key ]; then export WANDB_API_KEY=$(cat ~/.wandb_api_key); fi
 
+# V9: DATA=data/processed/detection_v5 trains on the dataset with hard negatives:
+#   sbatch --array=0-2 --export=ALL,DATA=data/processed/detection_v5 scripts/train_detector.slurm
+DATA=${DATA:-data/processed/detection_v4}
+
 MODELS=(yolo11m yolo11m yolo11m yolo11x yolo11x yolo11x)
 BATCHES=(32 32 32 16 16 16)
 MODEL=${MODELS[$SLURM_ARRAY_TASK_ID]}
@@ -42,7 +46,7 @@ conda activate hbd
 cd /scratch/rg5022/Humming_Bird_Detection
 
 python scripts/train_detector.py \
-    --data    data/processed/detection_v4/dataset.yaml \
+    --data    ${DATA}/dataset.yaml \
     --weights models/YOLO/${MODEL}.pt \
     --batch   ${BATCH} \
     --seed    ${SEED} \

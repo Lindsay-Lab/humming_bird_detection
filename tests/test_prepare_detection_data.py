@@ -194,3 +194,69 @@ def test_build_end_to_end(tmp_path):
         ps = s["per_split"][split]
         if ps["images"] >= 10:
             assert ps["blank"] / ps["images"] == pytest.approx(0.3, abs=0.08)
+
+
+def _make_extra(root: Path) -> Path:
+    """A V8-style export: names without camera prefix, card folder joined by '__'."""
+    ex = root / "extra"
+    (ex / "train" / "images").mkdir(parents=True)
+    (ex / "train" / "labels").mkdir(parents=True)
+    (ex / "data.yaml").write_text("names: ['hummingbird', 'other_bird']\n")
+    rng = np.random.default_rng(1)
+    for n in range(1, 41):
+        name = f"card15feb__WSCT{n:04d}"
+        arr = rng.integers(0, 255, (H, W, 3), dtype=np.uint8)
+        Image.fromarray(arr).save(ex / "train" / "images" / f"{name}.jpg")
+        (ex / "train" / "labels" / f"{name}.txt").write_text(
+            "0 0.5 0.5 0.3 0.3\n" if n % 8 == 0 else ""
+        )
+    return ex
+
+
+def test_extra_export_merged_with_hard_negatives(tmp_path):
+    ex = _make_export(tmp_path)
+    extra = _make_extra(tmp_path)
+    test_manifest = tmp_path / "test_manifest.csv"
+    test_manifest.write_text("photo,reason\ncard15feb/WSCT0003.JPG,bird\n")
+    out = tmp_path / "out"
+    args = pdd.parse_args(
+        [
+            "--export",
+            str(ex),
+            "--extra-export",
+            str(extra),
+            "--exclude-stems",
+            str(test_manifest),
+            "--keep-extra-blanks",
+            "--out",
+            str(out),
+            "--long-side",
+            "200",
+            "--workers",
+            "2",
+            "--blank-fraction",
+            "0.2",
+        ]
+    )
+    summary = pdd.build(args)
+    man = list(csv.DictReader((out / "manifest.csv").open()))
+    extra_rows = [m for m in man if m["extra"] == "True"]
+    # 40 extra frames minus the excluded test photo, all kept (blanks too)
+    assert len(extra_rows) == 39
+    assert not any(m["name"] == "card15feb__WSCT0003" for m in man)
+    assert {m["camera"] for m in extra_rows} == {"x0:card15feb"}
+    # groups still never span splits
+    groups = defaultdict(set)
+    for m in man:
+        groups[m["group"]].add(m["split"])
+    assert all(len(s) == 1 for s in groups.values())
+    assert summary["excluded_test_name_matches"] == 1
+
+
+def test_extra_export_without_wsct_number_fails(tmp_path):
+    ex = tmp_path / "bad"
+    (ex / "train" / "labels").mkdir(parents=True)
+    (ex / "data.yaml").write_text("names: ['bird']\n")
+    (ex / "train" / "labels" / "photo1.txt").write_text("")
+    with pytest.raises(ValueError, match="WSCT"):
+        pdd.collect_frames(ex, use_images=False, default_cam="x0")
