@@ -370,6 +370,8 @@ _EXIF_IFD = 0x8769
 _TAG_DATETIME_ORIGINAL = 36867
 _TAG_DATETIME = 306
 _TAG_FLASH = 37385
+_TAG_MAKERNOTE = 37500
+_EXIF_CAMERA_RE = re.compile(rb"CAMERA\s*(\d+)", re.IGNORECASE)
 
 LIGHT_DAY = "day"
 LIGHT_NIGHT = "night"
@@ -379,6 +381,7 @@ LIGHT_NIGHT = "night"
 class ExifInfo:
     datetime: _dt.datetime | None  # capture time with seconds
     flash_fired: bool | None  # None when the photo carries no Flash tag
+    camera: str | None = None  # "CAMERA 1" from the Wingscapes maker note
 
 
 def read_exif(path: str | Path) -> ExifInfo:
@@ -401,7 +404,12 @@ def read_exif(path: str | Path) -> ExifInfo:
     when = _parse_exif_datetime(raw)
     flash = sub.get(_TAG_FLASH)
     flash_fired = bool(int(flash) & 1) if isinstance(flash, int) else None
-    return ExifInfo(when, flash_fired)
+    note = sub.get(_TAG_MAKERNOTE)
+    if isinstance(note, str):
+        note = note.encode("latin-1", "ignore")
+    m = _EXIF_CAMERA_RE.search(note) if isinstance(note, bytes) else None
+    camera = f"CAMERA {int(m.group(1))}" if m else None
+    return ExifInfo(when, flash_fired, camera)
 
 
 def _parse_exif_datetime(raw) -> _dt.datetime | None:

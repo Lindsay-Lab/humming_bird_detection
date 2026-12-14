@@ -60,6 +60,26 @@ Used by `scripts/train_classifier.py` and overridable via CLI flags.
 | `val_split` | float | `0.2` | Fraction of data reserved for validation (when val_dir is not supplied). |
 | `early_stopping_patience` | int | `5` | Stop training if val loss does not improve for this many epochs. |
 
+## `background_filter`
+
+Optional. Drops detector boxes whose pixels do not differ from the scene
+background: the per-pixel median of `k` other photos of the same camera and
+the same light regime (`photos.csv` `light`: day or night). Targets static
+false positives such as the feeder's glass or a wall edge. Off by default.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | bool | `false` | **TUNABLE.** Switch the filter on. |
+| `k` | int | `8` | Photos whose median forms the background. |
+| `min_neighbours` | int | `4` | With fewer usable photos the box is kept (`bg_status = too_few_neighbours`). |
+| `min_separation_seconds` | number | `120` | Photos closer in time are not used (same burst; a bird that stays would become background). |
+| `max_span_seconds` | number | `1800` | Photos further away are not used (light changes over the day). |
+| `thumb_width` | int | `544` | Width in pixels at which photos are compared. |
+| `pixel_threshold` | number | `0.10` | **TUNABLE.** A pixel counts as changed when it differs from the background by more than this (0–1 scale, after matching overall brightness). |
+| `min_changed_fraction` | number | `0.05` | **TUNABLE.** A box with a smaller fraction of changed pixels is dropped. |
+| `protect_confidence` | number | `0.7` | **TUNABLE.** Boxes with detection confidence at or above this are never dropped. |
+| `cache_size` | int | `256` | Decoded thumbnails kept in memory. |
+
 ## `visits`
 
 Groups the bird photos of each camera into visits (`visits.csv`, `is_duplicate`,

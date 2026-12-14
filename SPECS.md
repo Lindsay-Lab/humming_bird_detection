@@ -359,6 +359,12 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   and adds seconds. EXIF `Flash` = 1 on 84 of 6531 camera-01 photos, all at
   06 h and 21 h (night/dawn). Median gap between photos of one card: 2 s;
   75 % of gaps ≤ 30 s, 85 % ≤ 60 s.
+- Background filter on 81 local camera-01 boxes (V3 defaults, 2026-12-15):
+  it removes the wall edge (7252_1) and a dark strip (1911), changed fraction
+  0.0. Feeder glass (0.35) and shadow blobs (0.20–0.38) stay: the feeder
+  swings and its liquid level changes. The lowest real bird was a grackle on
+  the lawn at 0.093, so the 0.05 threshold dropped no bird. The filter stays
+  off by default; it is not the main lever.
 - Part `-004` of the camera-01 download lies in
   `data/raw/roboflow_v4_labels/` instead of `data/raw/`.
 
@@ -432,7 +438,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_visits.py tests/test_postprocessing.py tests/test_docs_columns.py -q
 
-- [ ] **V3 · Optional background filter, day/night aware** — config
+- [x] **V3 · Optional background filter, day/night aware** — config
   `background_filter.enabled` (default false). For each photo, the background
   is the per-pixel median of the `k` nearest photos in time of the same camera
   and the same `light` regime within `max_span_seconds`, decoded at reduced

@@ -43,7 +43,8 @@ measure of effort, because the cameras fire on any movement (see
 | `num_hummingbirds` | integer | of these, classified as hummingbird |
 | `num_other` | integer | of these, classified as another bird |
 | `detector_pass` | text | which detector pass produced the result: `direct` (whole photo), `sahi` (tiled fallback, only if enabled), `none` (no bird) |
-| `num_detections` | integer | boxes returned by the detector (equals `num_total_birds`) |
+| `num_detections` | integer | boxes returned by the detector after the background filter (equals `num_total_birds`) |
+| `num_background_dropped` | integer | boxes the background filter removed (0 when it is off) |
 | `image_width` | integer | photo width in pixels |
 | `image_height` | integer | photo height in pixels, including the metadata strip |
 | `seconds` | number | processing time for this photo |
@@ -80,6 +81,8 @@ One row per detected bird. A photo without birds has no row here.
 | `detection_confidence` | number 0–1 | detector confidence that the box holds a bird |
 | `classification_confidence` | number 0–1 | **P(hummingbird)** from the classifier. High for hummingbirds and low for other birds, so it is *not* a certainty. Do not average it over both classes |
 | `is_hummingbird` | true/false | `classification_confidence` ≥ `classifier.confidence_threshold` (default 0.5) |
+| `bg_changed_fraction` | number 0–1 | share of the box's pixels that differ from the background; empty when not computed |
+| `bg_status` | text | background filter outcome for the box: `off`, `kept`, `protected` (confidence ≥ `protect_confidence`), `too_few_neighbours` (kept, fail open). Dropped boxes do not appear |
 | `ocr_repairs` | text | as in `photos.csv` |
 | `is_duplicate` | true/false | as in `photos.csv` (the same value for every bird in a photo) |
 | `visit_id` | text | as in `photos.csv` |

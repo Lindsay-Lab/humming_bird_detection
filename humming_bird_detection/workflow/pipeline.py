@@ -25,6 +25,11 @@ from humming_bird_detection.workflow.postprocessing import (
     apply_postprocessors,
     build_postprocessors,
 )
+from humming_bird_detection.workflow.background import (
+    STATUS_OFF,
+    BackgroundConfig,
+    BackgroundFilter,
+)
 from humming_bird_detection.workflow.visits import assign_visits, visit_config
 
 logger = logging.getLogger(__name__)
@@ -47,6 +52,8 @@ _RECORD_FIELDS = [
     "detection_confidence",
     "classification_confidence",
     "is_hummingbird",
+    "bg_changed_fraction",
+    "bg_status",
     "ocr_repairs",
 ]
 
@@ -97,6 +104,7 @@ _PHOTO_FIELDS = [
     "status",
     "detector_pass",
     "num_detections",
+    "num_background_dropped",
     "image_width",
     "image_height",
     "seconds",
@@ -123,6 +131,7 @@ def process_photo(
     classifier: HummingbirdClassifier,
     cfg: dict,
     name: str | None = None,
+    bg_filter: BackgroundFilter | None = None,
 ) -> tuple[dict, list[dict]]:
     """Process one photo; return (photo record, bird records).
 
@@ -158,6 +167,12 @@ def process_photo(
     detector_pass = getattr(detector, "last_pass", None)
     if not isinstance(detector_pass, str):  # mocks and older detectors
         detector_pass = None
+    bg_info = [{"bg_changed_fraction": None, "bg_status": STATUS_OFF}] * len(
+        detections
+    )
+    n_bg_dropped = 0
+    if bg_filter is not None and detections:
+        detections, bg_info, n_bg_dropped = bg_filter.decide(image_path, detections)
 
     metadata = None
     if detections or ocr_all:
@@ -191,7 +206,9 @@ def process_photo(
             for d in detections
         ]
         predictions = classifier.predict(crops)
-        for i, (det, (label, conf)) in enumerate(zip(detections, predictions)):
+        for i, (det, (label, conf), bg) in enumerate(
+            zip(detections, predictions, bg_info)
+        ):
             x1, y1, x2, y2 = det.bbox
             records.append(
                 {
@@ -209,6 +226,8 @@ def process_photo(
                     "detection_confidence": det.confidence,
                     "classification_confidence": conf,
                     "is_hummingbird": bool(label),
+                    "bg_changed_fraction": bg["bg_changed_fraction"],
+                    "bg_status": bg["bg_status"],
                     "ocr_repairs": metadata.ocr_repairs,
                 }
             )
@@ -232,6 +251,7 @@ def process_photo(
         status=status,
         detector_pass=detector_pass,
         num_detections=len(detections),
+        num_background_dropped=n_bg_dropped,
         image_width=w,
         image_height=h,
         seconds=round(time.perf_counter() - t0, 3),
@@ -353,6 +373,18 @@ def process_directory(
     jpg_files = _list_input_images(input_dir, recursive=recursive)
     total_images = len(jpg_files)
 
+    bc = BackgroundConfig.from_cfg(cfg)
+    bg_filter = None
+    if bc.enabled:
+        meta_cfg = cfg.get("metadata", {})
+        bg_filter = BackgroundFilter(
+            jpg_files,
+            bc,
+            margin_px=cfg["image"]["margin_px"],
+            night_saturation=float(meta_cfg.get("night_saturation", 0.05)),
+            night_brightness=float(meta_cfg.get("night_brightness", 0.15)),
+        )
+
     # --- Resume: reload records from a prior partial run ---
     prior_records: list[dict] = []
     prior_photos: list[dict] = []
@@ -428,7 +460,7 @@ def process_directory(
             name = _photo_id(img_path, input_dir)
             try:
                 photo, img_records = process_photo(
-                    img_path, detector, classifier, cfg, name=name
+                    img_path, detector, classifier, cfg, name=name, bg_filter=bg_filter
                 )
             except RuntimeError as e:
                 if "out of memory" in str(e).lower():

@@ -53,6 +53,19 @@ training:
   val_split: 0.2
   early_stopping_patience: 5
 
+background_filter:         # optional: drop detector boxes that do not differ from the scene background
+  enabled: false           # TUNABLE: true removes static false positives (feeder glass, wall edges)
+  k: 8                     # photos whose per-pixel median is the background
+  min_neighbours: 4        # fewer usable photos: keep the box (fail open)
+  min_separation_seconds: 120  # skip photos this close in time (same burst; a perching bird)
+  max_span_seconds: 1800   # ... and photos further away (light changes)
+                           # neighbours are always same camera and same light (day / night)
+  thumb_width: 544         # px; photos are compared at this reduced width
+  pixel_threshold: 0.10    # TUNABLE: a pixel changed if it differs by more (0-1, after gain match)
+  min_changed_fraction: 0.05  # TUNABLE: drop a box with fewer changed pixels than this
+  protect_confidence: 0.7  # TUNABLE: never drop boxes with detection confidence at or above this
+  cache_size: 256          # decoded thumbnails kept in memory (~0.6 MB each)
+
 visits:                    # photos of one camera close in time form one visit (visits.csv)
   rule: "gap"              # TUNABLE: gap = each photo within max_gap_seconds of the previous one;
                            # window = within window_seconds of the visit's first photo
