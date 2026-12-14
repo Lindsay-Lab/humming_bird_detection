@@ -13,6 +13,13 @@ Scripts for preparing training data and fine-tuning the EfficientNetV2-S humming
 | `train_classifier.slurm` | Submit a single training run to Slurm. |
 | `train_classifier_seed_sweep.slurm` | Submit a seed sweep (10 seeds, array job) to Slurm. |
 | `test_pipeline.slurm` | Run the full detection pipeline over a directory of photos on Slurm. |
+| `prepare_classifier_data.py` / `.slurm` | Three-class crops (hummingbird / other_bird / no_bird) from a Roboflow export, with mined and random negatives and the motion-event split (release v2). |
+| `train_classifier_v2.slurm` | Train the three-class classifier, 3 seeds. |
+| `train_probe.py` / `.slurm` | Linear probe on frozen DINOv2 / BioCLIP features, a benchmark for the classifier. |
+| `evaluate_visits.py` / `.slurm` | Visit-level recall and precision with 95 % intervals against box labels. |
+| `export_prelabels.py` | Draft labels from a run for correction in Roboflow, with a training-leakage check. |
+
+The v2 order of steps: [docs/how-to/train-v2-models.md](../docs/how-to/train-v2-models.md).
 
 ---
 
