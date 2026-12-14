@@ -460,7 +460,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_background.py tests/test_docs_columns.py -q
 
-- [ ] **V4 · Three-class classifier training data** — `prepare_training_data.py`
+- [x] **V4 · Three-class classifier training data** — `prepare_training_data.py`
   crops with the package's `crop_and_resize` (letterbox, same as inference).
   Classes: `hummingbird`; `other_bird` (bananaquit plus any extra species
   folder); `no_bird`, mined by running the detector at confidence 0.05 on
@@ -471,10 +471,12 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   *Exit:* tests on a fixture export show letterboxed crops, the three class
   folders, mined negatives that overlap no labelled box, and no group in two
   splits.
-  touches: scripts/prepare_training_data.py, scripts/prepare_training_data.slurm, tests/test_prepare_training_data.py
+  Implemented as a new script, `scripts/prepare_classifier_data.py`;
+  `prepare_training_data.py` keeps the old two-class path.
+  touches: scripts/prepare_classifier_data.py, scripts/prepare_classifier_data.slurm, tests/test_prepare_classifier_data.py
   depends: —
   model: claude-sonnet-5-5
-  verify: conda run -n humming_bird_detection pytest tests/test_prepare_training_data.py -q
+  verify: conda run -n humming_bird_detection pytest tests/test_prepare_classifier_data.py -q
 
 - [ ] **V5 · Three-class classifier in the package** — softmax head with
   class-weighted cross-entropy; `predict` returns the class and the three
