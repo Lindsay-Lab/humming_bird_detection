@@ -504,10 +504,13 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   needs: work
   verify: manual: models/ holds 3 three-class classifier weight files, each with its metadata JSON
 
-- [ ] **V7 · Foundation-model benchmark** — BioCLIP and DINOv2 image
+- [x] **V7 · Foundation-model benchmark** — BioCLIP and DINOv2 image
   features with a linear 3-class head, trained and validated on the V4 crops
   and split; script plus SLURM job.
   *Exit:* a 1-epoch smoke run on a fixture writes a head and metrics.
+  Run on the cluster with `scripts/train_probe.slurm` after V4's data exists;
+  the probe compares against the V6 classifier by its `metrics.json`
+  (validation crops). Pipeline integration of a probe only if it wins (V11).
   touches: scripts/train_probe.py, scripts/train_probe.slurm, tests/test_train_probe.py
   depends: V4
   model: claude-sonnet-5-5
