@@ -51,6 +51,10 @@ _RECORD_FIELDS = [
     "bbox_y2",
     "detection_confidence",
     "classification_confidence",
+    "class",
+    "p_hummingbird",
+    "p_other_bird",
+    "p_no_bird",
     "is_hummingbird",
     "bg_changed_fraction",
     "bg_status",
@@ -104,6 +108,7 @@ _PHOTO_FIELDS = [
     "status",
     "detector_pass",
     "num_detections",
+    "num_no_bird",
     "num_background_dropped",
     "image_width",
     "image_height",
@@ -205,10 +210,8 @@ def process_photo(
             )
             for d in detections
         ]
-        predictions = classifier.predict(crops)
-        for i, (det, (label, conf), bg) in enumerate(
-            zip(detections, predictions, bg_info)
-        ):
+        predictions = _classify(classifier, crops)
+        for i, (det, pred, bg) in enumerate(zip(detections, predictions, bg_info)):
             x1, y1, x2, y2 = det.bbox
             records.append(
                 {
@@ -224,8 +227,12 @@ def process_photo(
                     "bbox_x2": x2,
                     "bbox_y2": y2,
                     "detection_confidence": det.confidence,
-                    "classification_confidence": conf,
-                    "is_hummingbird": bool(label),
+                    "classification_confidence": pred["p_hummingbird"],
+                    "class": pred["class"],
+                    "p_hummingbird": pred["p_hummingbird"],
+                    "p_other_bird": pred["p_other_bird"],
+                    "p_no_bird": pred["p_no_bird"],
+                    "is_hummingbird": pred["class"] == "hummingbird",
                     "bg_changed_fraction": bg["bg_changed_fraction"],
                     "bg_status": bg["bg_status"],
                     "ocr_repairs": metadata.ocr_repairs,
@@ -257,6 +264,26 @@ def process_photo(
         seconds=round(time.perf_counter() - t0, 3),
     )
     return photo, records
+
+
+def _classify(classifier, crops: list) -> list[dict]:
+    """Class and probabilities per crop.
+
+    A :class:`HummingbirdClassifier` gives all three probabilities; any other
+    object with the v1 ``predict`` interface (label, P(hummingbird)) is mapped
+    to the same fields, with ``p_no_bird`` empty.
+    """
+    if isinstance(classifier, HummingbirdClassifier):
+        return classifier.classify(crops)
+    return [
+        {
+            "class": "hummingbird" if label else "other_bird",
+            "p_hummingbird": float(p),
+            "p_other_bird": 1.0 - float(p),
+            "p_no_bird": None,
+        }
+        for label, p in classifier.predict(crops)
+    ]
 
 
 def process_image(
@@ -565,6 +592,15 @@ def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
         if col not in out.columns:
             out[col] = 0
         out[col] = out[col].fillna(0).astype(int)
+    if "class" in birds.columns and not birds.empty:
+        nb = (
+            birds.assign(_nb=birds["class"].eq("no_bird"))
+            .groupby(birds["filename"].astype(str))["_nb"]
+            .sum()
+        )
+        out["num_no_bird"] = out["filename"].map(nb).fillna(0).astype(int)
+    else:
+        out["num_no_bird"] = 0
     out["has_bird"] = out["num_total_birds"] > 0
     out["has_hummingbird"] = out["num_hummingbirds"] > 0
     for col in ("is_duplicate", "is_suspected_duplicate"):

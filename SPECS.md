@@ -478,7 +478,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_prepare_classifier_data.py -q
 
-- [ ] **V5 · Three-class classifier in the package** — softmax head with
+- [x] **V5 · Three-class classifier in the package** — softmax head with
   class-weighted cross-entropy; `predict` returns the class and the three
   probabilities. `detections.csv` gains `p_hummingbird`, `p_other_bird`,
   `p_no_bird`, `class`; `no_bird` boxes stay in `detections.csv` but leave the
@@ -487,6 +487,9 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   of a fixture background (runs when v2 weights are present).
   *Exit:* tests cover 3-class training on a tiny fixture, v1 loading, the new
   columns and counts; the docs column test passes.
+  Done 2026-12-15 except the registry entries: they need the V6 weights' URL
+  and SHA-256, so they move to V11. `scripts/train_classifier_v2.slurm` trains
+  the three seeds.
   touches: humming_bird_detection/models/classifier.py, humming_bird_detection/workflow/pipeline.py, humming_bird_detection/workflow/dashboard.py, humming_bird_detection/models/registry.json, scripts/train_classifier.py, docs/reference/outputs.md, tests/test_classifier.py, tests/test_pipeline_outputs.py, tests/test_docs_columns.py
   depends: V4
   model: claude-sonnet-5-5

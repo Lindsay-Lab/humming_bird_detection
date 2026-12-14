@@ -1,4 +1,9 @@
-"""Fine-tune the EfficientNetV2-S hummingbird classifier."""
+"""Fine-tune the EfficientNetV2-S hummingbird classifier.
+
+The class set follows the training directory: hummingbird/ + other/ (binary,
+release v1) or hummingbird/ + other_bird/ + no_bird/ (three classes, SPECS.md V5,
+built by scripts/prepare_classifier_data.py).
+"""
 
 from __future__ import annotations
 
@@ -33,7 +38,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--train-dir",
         default=str(project_paths.data.interim / "train_data" / "train"),
-        help="ImageFolder-style train directory (hummingbird/ and other/ subdirs)",
+        help="ImageFolder train directory: hummingbird/ + other/, or hummingbird/ + other_bird/ + no_bird/",
     )
     p.add_argument(
         "--val-dir",
@@ -45,6 +50,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weight-decay", type=float, default=1e-4)
     p.add_argument("--early-stopping-patience", type=int, default=5)
+    p.add_argument("--num-workers", type=int, default=0, help="DataLoader workers")
     p.add_argument(
         "--seed",
         type=int,
@@ -128,6 +134,7 @@ def main() -> None:
         weight_decay=args.weight_decay,
         early_stopping_patience=args.early_stopping_patience,
         wandb_run=wandb_run,
+        num_workers=args.num_workers,
     )
 
     logger.info(
@@ -202,6 +209,7 @@ def main() -> None:
             "train_dir": str(args.train_dir),
             "val_dir": str(args.val_dir),
         },
+        "classes": list(classifier.classes),
         "results": {
             "best_val_loss": results["best_val_loss"],
             "best_epoch": results["best_epoch"],

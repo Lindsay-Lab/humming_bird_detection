@@ -42,8 +42,9 @@ measure of effort, because the cameras fire on any movement (see
 | `num_total_birds` | integer | birds detected in the photo |
 | `num_hummingbirds` | integer | of these, classified as hummingbird |
 | `num_other` | integer | of these, classified as another bird |
+| `num_no_bird` | integer | detector boxes the classifier called `no_bird`; not counted in `num_total_birds` |
 | `detector_pass` | text | which detector pass produced the result: `direct` (whole photo), `sahi` (tiled fallback, only if enabled), `none` (no bird) |
-| `num_detections` | integer | boxes returned by the detector after the background filter (equals `num_total_birds`) |
+| `num_detections` | integer | boxes returned by the detector after the background filter (`num_total_birds` + `num_no_bird`) |
 | `num_background_dropped` | integer | boxes the background filter removed (0 when it is off) |
 | `image_width` | integer | photo width in pixels |
 | `image_height` | integer | photo height in pixels, including the metadata strip |
@@ -79,8 +80,12 @@ One row per detected bird. A photo without birds has no row here.
 | `bbox_x1`, `bbox_y1` | integer | top-left corner of the bird's box, pixels in the full photo |
 | `bbox_x2`, `bbox_y2` | integer | bottom-right corner of the box |
 | `detection_confidence` | number 0–1 | detector confidence that the box holds a bird |
-| `classification_confidence` | number 0–1 | **P(hummingbird)** from the classifier. High for hummingbirds and low for other birds, so it is *not* a certainty. Do not average it over both classes |
-| `is_hummingbird` | true/false | `classification_confidence` ≥ `classifier.confidence_threshold` (default 0.5) |
+| `classification_confidence` | number 0–1 | **P(hummingbird)** from the classifier (same as `p_hummingbird`). High for hummingbirds and low for other birds, so it is *not* a certainty. Do not average it over both classes |
+| `class` | text | the classifier's call: `hummingbird` when P(hummingbird) ≥ `classifier.confidence_threshold`, else the more probable of `other_bird` and `no_bird`. `no_bird` boxes are detector false positives: they stay in this table but are not counted as birds anywhere |
+| `p_hummingbird` | number 0–1 | P(hummingbird) |
+| `p_other_bird` | number 0–1 | P(other bird); with a two-class (v1) classifier 1 − P(hummingbird) |
+| `p_no_bird` | number 0–1 | P(no bird); empty with a two-class (v1) classifier, which has no such class |
+| `is_hummingbird` | true/false | `class` is `hummingbird` |
 | `bg_changed_fraction` | number 0–1 | share of the box's pixels that differ from the background; empty when not computed |
 | `bg_status` | text | background filter outcome for the box: `off`, `kept`, `protected` (confidence ≥ `protect_confidence`), `too_few_neighbours` (kept, fail open). Dropped boxes do not appear |
 | `ocr_repairs` | text | as in `photos.csv` |
@@ -122,7 +127,7 @@ formed by the rule in the `visits` configuration (see [Visits](#visits)).
 | `software` | package version, git commit (`-dirty` = uncommitted changes), Python, platform, torch, ultralytics, sahi, easyocr versions |
 | `models` | for each model file: file name, path, size and SHA-256. Roles: `detector` (one model) or `detector_1`, `detector_2`, … (seed ensemble), and `classifier`. Compare with the release checksums to confirm which models produced the results |
 | `config` | the full configuration used, including command-line overrides |
-| `results` | counts: `photos`, `photos_by_status`, `photos_with_bird`, `photos_with_hummingbird`, `photos_blank`, `detector_pass`, `bird_detections`, `hummingbird_detections`, `photos_flagged_duplicate`, `photos_flagged_suspected_duplicate`, `seconds_per_photo_mean`, `first_photo`, `last_photo`, `cameras` |
+| `results` | counts: `photos`, `photos_by_status`, `photos_with_bird`, `photos_with_hummingbird`, `photos_blank`, `detector_pass`, `no_bird_detections` (three-class classifier only), `bird_detections`, `hummingbird_detections`, `photos_flagged_duplicate`, `photos_flagged_suspected_duplicate`, `seconds_per_photo_mean`, `first_photo`, `last_photo`, `cameras` |
 | `warnings` | number of warnings logged and the first 50 messages |
 
 ## Notes

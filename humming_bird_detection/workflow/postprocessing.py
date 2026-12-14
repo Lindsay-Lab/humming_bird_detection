@@ -304,6 +304,12 @@ def aggregate_to_photos(df: pd.DataFrame) -> pd.DataFrame:
             ]
         )
 
+    # Boxes the classifier called no_bird are not birds (SPECS.md V5).
+    if "class" in df.columns:
+        df = df[df["class"] != "no_bird"]
+        if df.empty:
+            return aggregate_to_photos(df.iloc[0:0].drop(columns="class"))
+
     # Build named aggregation kwargs for pandas groupby().agg().
     agg_kwargs: dict[str, tuple[str, str | Callable]] = {
         "date": ("date", "first"),

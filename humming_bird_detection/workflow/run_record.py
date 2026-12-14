@@ -120,6 +120,9 @@ def summarize_tables(photos: pd.DataFrame, birds: pd.DataFrame) -> dict[str, Any
             .value_counts()
             .items()
         }
+    if not birds.empty and "class" in birds:
+        out["no_bird_detections"] = int(birds["class"].eq("no_bird").sum())
+        birds = birds[birds["class"] != "no_bird"]
     out["bird_detections"] = int(len(birds))
     if not birds.empty and "is_hummingbird" in birds:
         out["hummingbird_detections"] = int(birds["is_hummingbird"].astype(bool).sum())

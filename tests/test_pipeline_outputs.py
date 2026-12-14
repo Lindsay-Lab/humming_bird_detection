@@ -282,3 +282,90 @@ def test_photo_record_uses_exif_time_and_flash(tmp_path):
         photo, _ = process_photo(p, det, MagicMock(), cfg)
         assert photo["datetime"] == "2024-01-19T06:41:00"
         assert photo["time_source"] == "ocr"
+
+
+def test_no_bird_boxes_are_not_birds(tmp_path):
+    """A box classified no_bird stays in detections.csv but is no bird (V5)."""
+    from unittest.mock import MagicMock, patch
+
+    import cv2
+    import numpy as np
+    import pandas as pd
+
+    from humming_bird_detection.data.metadata import PhotoMetadata
+    from humming_bird_detection.models.classifier import HummingbirdClassifier
+    from humming_bird_detection.models.detector import Detection
+    from humming_bird_detection.workflow.pipeline import process_directory
+
+    inp = tmp_path / "in"
+    inp.mkdir()
+    for n in ("a.jpg", "b.jpg"):
+        cv2.imwrite(str(inp / n), np.zeros((60, 80, 3), dtype=np.uint8))
+    det = MagicMock()
+    det.detect.side_effect = [
+        [Detection((0, 0, 20, 20), 0.8), Detection((30, 0, 50, 20), 0.3)],
+        [Detection((0, 0, 20, 20), 0.3)],
+    ]
+    clf = HummingbirdClassifier.__new__(HummingbirdClassifier)
+    rows = iter(
+        [
+            [
+                {
+                    "class": "hummingbird",
+                    "p_hummingbird": 0.9,
+                    "p_other_bird": 0.05,
+                    "p_no_bird": 0.05,
+                },
+                {
+                    "class": "no_bird",
+                    "p_hummingbird": 0.1,
+                    "p_other_bird": 0.1,
+                    "p_no_bird": 0.8,
+                },
+            ],
+            [
+                {
+                    "class": "no_bird",
+                    "p_hummingbird": 0.2,
+                    "p_other_bird": 0.1,
+                    "p_no_bird": 0.7,
+                }
+            ],
+        ]
+    )
+    cfg = {
+        "image": {"margin_px": 10},
+        "preprocessing": {"pad_fraction": 0.1},
+        "classifier": {"image_size": 32},
+        "metadata": {"ocr_all_photos": True},
+        "visits": {"rule": "gap"},
+    }
+    meta = PhotoMetadata("x", 80.0, "CAMERA 3", "07 APR 2025", "06:32 AM")
+    with (
+        patch(
+            "humming_bird_detection.workflow.pipeline.parse_metadata",
+            return_value=meta,
+        ),
+        patch.object(
+            HummingbirdClassifier, "classify", lambda self, crops: next(rows)
+        ),
+    ):
+        process_directory(
+            inp,
+            tmp_path / "out" / "detections.csv",
+            det,
+            clf,
+            cfg,
+            photos_csv=tmp_path / "out" / "photos.csv",
+            progress=False,
+        )
+    birds = pd.read_csv(tmp_path / "out" / "detections.csv")
+    photos = pd.read_csv(tmp_path / "out" / "photos.csv").set_index("filename")
+    assert len(birds) == 3 and (birds["class"] == "no_bird").sum() == 2
+    assert photos.loc["a.jpg", "num_total_birds"] == 1
+    assert photos.loc["a.jpg", "num_no_bird"] == 1
+    assert photos.loc["a.jpg", "num_detections"] == 2
+    assert not photos.loc["b.jpg", "has_bird"]
+    assert photos.loc["b.jpg", "num_no_bird"] == 1
+    visits = pd.read_csv(tmp_path / "out" / "visits.csv")
+    assert len(visits) == 1  # b.jpg has no bird, so no visit

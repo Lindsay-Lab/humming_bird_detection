@@ -94,6 +94,9 @@ def load_run(run_dir: str | Path) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
         photos["is_duplicate"] = False
     photos["dt"] = pd.to_datetime(photos.get("datetime"), errors="coerce")
     photos["camera"] = photos["camera"].fillna("unknown camera")
+    if not birds.empty and "class" in birds:
+        # Boxes the classifier called no_bird are detector false positives.
+        birds = birds[birds["class"] != "no_bird"].reset_index(drop=True)
     if not birds.empty and "is_hummingbird" in birds:
         birds["is_hummingbird"] = _as_bool(birds["is_hummingbird"])
     return photos, birds, record
