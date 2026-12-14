@@ -331,7 +331,7 @@ Goal: every hummingbird is detected and classified correctly, with no false
 positives, on photos from cameras and dates the models never saw. Recall and
 precision ≥ 0.99 is the lower bar; 0.9999 is the aim.
 
-The unit is the hummingbird visit (user, 2026-12-15). Photo-level numbers are
+The unit is the hummingbird visit (user, 2026-12-15, dec-89348917). Photo-level numbers are
 reported but do not decide adoption.
 
 Done when: the updated workflow is delivered with visit recall and precision
@@ -402,7 +402,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   needs: ruling
   verify: manual: "Settled" names the precision floor, the visit rule default, the test-set source and labeller, and the Roboflow version
 
-- [ ] **V1 · EXIF timestamps and light regime** — `metadata.py` reads EXIF
+- [x] **V1 · EXIF timestamps and light regime** — `metadata.py` reads EXIF
   `DateTimeOriginal` (seconds) and falls back to OCR; `photos.csv` gains
   `datetime` with seconds, `time_source` (exif | ocr) and `light`
   (day | night). `light` is night when EXIF `Flash` fired, else when the mean

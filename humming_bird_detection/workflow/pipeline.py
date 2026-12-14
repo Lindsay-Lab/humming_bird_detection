@@ -11,7 +11,13 @@ from pathlib import Path
 import cv2
 import pandas as pd
 
-from humming_bird_detection.data.metadata import parse_metadata, extract_margin
+from humming_bird_detection.data.metadata import (
+    capture_time,
+    extract_margin,
+    light_regime,
+    parse_metadata,
+    read_exif,
+)
 from humming_bird_detection.data.preprocessing import crop_and_resize
 from humming_bird_detection.models.classifier import HummingbirdClassifier
 from humming_bird_detection.models.detector import BirdDetector
@@ -27,6 +33,7 @@ logger = logging.getLogger(__name__)
 # resumed deterministically.
 _RECORD_FIELDS = [
     "filename",
+    "datetime",
     "date",
     "time",
     "temperature",
@@ -79,6 +86,9 @@ def _iter_progress(iterable, total: int, desc: str):
 # included).  Counts and flags are joined in after post-processing.
 _PHOTO_FIELDS = [
     "filename",
+    "datetime",
+    "time_source",
+    "light",
     "date",
     "time",
     "temperature",
@@ -152,6 +162,22 @@ def process_photo(
     if detections or ocr_all:
         metadata = parse_metadata(image_path.name, margin)
 
+    meta_cfg = cfg.get("metadata", {})
+    exif = read_exif(image_path)
+    when, time_source = capture_time(
+        exif.datetime,
+        getattr(metadata, "date", None),
+        getattr(metadata, "time", None),
+        prefer=meta_cfg.get("time_source", "exif"),
+    )
+    iso_when = when.strftime("%Y-%m-%dT%H:%M:%S") if when is not None else None
+    light = light_regime(
+        inference_image,
+        exif.flash_fired,
+        night_saturation=float(meta_cfg.get("night_saturation", 0.05)),
+        night_brightness=float(meta_cfg.get("night_brightness", 0.15)),
+    )
+
     records = []
     if detections:
         crops = [
@@ -169,6 +195,7 @@ def process_photo(
             records.append(
                 {
                     "filename": name,
+                    "datetime": iso_when,
                     "date": metadata.date,
                     "time": metadata.time,
                     "temperature": metadata.temperature,
@@ -193,6 +220,9 @@ def process_photo(
         status = STATUS_OK
     photo = _photo_record(
         name,
+        datetime=iso_when,
+        time_source=time_source,
+        light=light,
         date=getattr(metadata, "date", None),
         time=getattr(metadata, "time", None),
         temperature=getattr(metadata, "temperature", None),
@@ -466,7 +496,7 @@ def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
     base = pd.DataFrame(photos, columns=_PHOTO_FIELDS)
     base["filename"] = base["filename"].astype(str)
     agg = aggregate_to_photos(birds)
-    meta_cols = ["date", "time", "temperature", "camera", "ocr_repairs"]
+    meta_cols = ["datetime", "date", "time", "temperature", "camera", "ocr_repairs"]
     agg = agg.drop(columns=[c for c in meta_cols if c in agg.columns])
     if not agg.empty:
         agg["filename"] = agg["filename"].astype(str)
@@ -480,10 +510,20 @@ def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
     for col in ("is_duplicate", "is_suspected_duplicate"):
         if col in out.columns:
             out[col] = out[col].astype("boolean").fillna(False).astype(bool)
-    out["datetime"] = _iso_datetime(out["date"], out["time"])
+    # Photos written before V1 (resumed runs) carry no datetime: derive it
+    # from the OCR strip, which has minute precision.
+    missing = out["datetime"].isna()
+    if missing.any():
+        out.loc[missing, "datetime"] = _iso_datetime(
+            out.loc[missing, "date"], out.loc[missing, "time"]
+        )
+        has = missing & out["datetime"].notna()
+        out.loc[has & out["time_source"].isna(), "time_source"] = "ocr"
     order = [
         "filename",
         "datetime",
+        "time_source",
+        "light",
         "date",
         "time",
         "temperature",
@@ -502,7 +542,7 @@ def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
 
 
 def _iso_datetime(date: pd.Series, time_: pd.Series) -> pd.Series:
-    """'07 APR 2025' + '06:32 AM' -> '2025-04-07T06:32'; missing parts -> empty."""
+    """'07 APR 2025' + '06:32 AM' -> '2025-04-07T06:32:00'; missing parts -> empty."""
     joined = date.astype("string") + " " + time_.astype("string")
     parsed = pd.to_datetime(joined, format="%d %b %Y %I:%M %p", errors="coerce")
-    return parsed.dt.strftime("%Y-%m-%dT%H:%M")
+    return parsed.dt.strftime("%Y-%m-%dT%H:%M:%S")

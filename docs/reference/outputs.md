@@ -28,7 +28,9 @@ measure of effort, because the cameras fire on any movement (see
 | Column | Type | Meaning |
 |---|---|---|
 | `filename` | text | photo file name; with `--recursive`, the path relative to the input directory (e.g. `card2/03_WSCT0001.JPG`) |
-| `datetime` | ISO time | `date` + `time` as `YYYY-MM-DDTHH:MM`; empty if either is missing. Minute precision: the camera prints no seconds |
+| `datetime` | ISO time | capture time as `YYYY-MM-DDTHH:MM:SS`. From the photo's EXIF `DateTimeOriginal` (seconds) when present, else from the strip's `date` + `time` (seconds `00`); `time_source` says which. Empty if neither is readable |
+| `time_source` | text | `exif` (seconds precision) or `ocr` (minute precision, from the metadata strip); empty without a time. `metadata.time_source: ocr` forces the strip |
+| `light` | text | `night` when the flash fired (EXIF `Flash`), or when the frame is grey (mean saturation < `metadata.night_saturation`) or dark (mean brightness < `metadata.night_brightness`); else `day`. Flash photos show birds bleached white |
 | `date` | text | date read from the photo's metadata strip, e.g. `07 APR 2025` |
 | `time` | text | time read from the strip, e.g. `06:32 AM` |
 | `temperature` | number | temperature printed by the camera, °F (sensor in the housing, so sunlight on the camera raises it) |
@@ -69,7 +71,7 @@ One row per detected bird. A photo without birds has no row here.
 | Column | Type | Meaning |
 |---|---|---|
 | `filename` | text | photo the bird is in (joins with `photos.csv`) |
-| `date`, `time`, `temperature`, `camera` | | as in `photos.csv` |
+| `datetime`, `date`, `time`, `temperature`, `camera` | | as in `photos.csv` |
 | `bird_index` | integer | number of the bird within the photo, from 0 |
 | `bbox_x1`, `bbox_y1` | integer | top-left corner of the bird's box, pixels in the full photo |
 | `bbox_x2`, `bbox_y2` | integer | bottom-right corner of the box |

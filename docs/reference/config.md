@@ -31,6 +31,9 @@ All settings live in `data/interim/pipeline.yaml`. Values marked **TUNABLE** are
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `ocr_all_photos` | bool | `true` | **TUNABLE.** Read date, time and camera from the metadata strip of every photo, blanks included, so the recording span of each camera (first to last photo) and days without birds are known. `false` reads it only on photos with birds; blank rows then have `status = ocr_skipped` and no timestamp. If the key is absent, it behaves as `false` (the behaviour before release v1). |
+| `time_source` | str | `"exif"` | `exif`: capture time from the photo's EXIF `DateTimeOriginal` (seconds precision), falling back per photo to the OCR strip (minute precision). `ocr`: the strip only, for a batch whose EXIF clock is wrong. `photos.csv` column `time_source` records which source each photo used. |
+| `night_saturation` | float | `0.05` | **TUNABLE.** A photo whose flash did not fire is labelled `night` when its mean HSV saturation (0–1) is below this value (grey infrared frames). Day frames of camera 1 measured ≥ 0.25. |
+| `night_brightness` | float | `0.15` | **TUNABLE.** … or when its mean brightness (0–1) is below this value. Day frames of camera 1 measured ≥ 0.39. A fired flash always means `night`. |
 
 ## `classifier`
 

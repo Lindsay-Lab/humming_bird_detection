@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -358,3 +360,131 @@ def _normalize_time(raw: str | None) -> str | None:
     if not 1 <= hour <= 12 or not 0 <= minute <= 59:
         return None
     return f"{hour:02d}:{m.group(2)} {m.group(3)}"
+
+
+# ---------------------------------------------------------------------------
+# EXIF capture time and light regime (SPECS.md V1)
+# ---------------------------------------------------------------------------
+
+_EXIF_IFD = 0x8769
+_TAG_DATETIME_ORIGINAL = 36867
+_TAG_DATETIME = 306
+_TAG_FLASH = 37385
+
+LIGHT_DAY = "day"
+LIGHT_NIGHT = "night"
+
+
+@dataclass
+class ExifInfo:
+    datetime: _dt.datetime | None  # capture time with seconds
+    flash_fired: bool | None  # None when the photo carries no Flash tag
+
+
+def read_exif(path: str | Path) -> ExifInfo:
+    """Return the EXIF capture time and flash state of a photo; None for missing tags.
+
+    Reads only the file header, not the pixels.  ``DateTimeOriginal`` is
+    preferred over the IFD0 ``DateTime`` (which editing software rewrites).
+    Bit 0 of the ``Flash`` tag says whether the flash fired.
+    """
+    from PIL import Image  # noqa: PLC0415
+
+    try:
+        with Image.open(path) as im:
+            exif = im.getexif()
+            sub = exif.get_ifd(_EXIF_IFD)
+    except Exception:
+        logger.debug("No readable EXIF in %s", path, exc_info=True)
+        return ExifInfo(None, None)
+    raw = sub.get(_TAG_DATETIME_ORIGINAL) or exif.get(_TAG_DATETIME)
+    when = _parse_exif_datetime(raw)
+    flash = sub.get(_TAG_FLASH)
+    flash_fired = bool(int(flash) & 1) if isinstance(flash, int) else None
+    return ExifInfo(when, flash_fired)
+
+
+def _parse_exif_datetime(raw) -> _dt.datetime | None:
+    if raw is None:
+        return None
+    text = str(raw).strip("\x00 ").strip()
+    try:
+        when = _dt.datetime.strptime(text, "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        return None
+    # Unset camera clocks write their epoch; treat pre-2000 dates as missing.
+    return when if when.year >= 2000 else None
+
+
+def ocr_datetime(date: str | None, time: str | None) -> _dt.datetime | None:
+    """Combine OCR date ('07 APR 2025') and time ('06:32 AM'); None if unparseable."""
+    if not date or not time:
+        return None
+    try:
+        return _dt.datetime.strptime(f"{date} {time}", "%d %b %Y %I:%M %p")
+    except ValueError:
+        return None
+
+
+def capture_time(
+    exif_time: _dt.datetime | None,
+    date: str | None,
+    time: str | None,
+    prefer: str = "exif",
+) -> tuple[_dt.datetime | None, str | None]:
+    """Return (capture time, source) with source 'exif' or 'ocr'.
+
+    ``prefer='exif'`` uses the EXIF time (seconds) and falls back to the OCR
+    strip (minutes); ``prefer='ocr'`` uses the strip only, e.g. for a batch
+    whose EXIF clock is known to be wrong.
+    """
+    if prefer not in ("exif", "ocr"):
+        raise ValueError(
+            f"metadata.time_source must be 'exif' or 'ocr', got {prefer!r}"
+        )
+    if prefer == "exif" and exif_time is not None:
+        return exif_time, "exif"
+    ocr = ocr_datetime(date, time)
+    if ocr is not None:
+        return ocr, "ocr"
+    return None, None
+
+
+def light_regime(
+    image: np.ndarray | None,
+    flash_fired: bool | None,
+    night_saturation: float = 0.05,
+    night_brightness: float = 0.15,
+) -> str | None:
+    """Return 'night' or 'day' for a BGR photo (metadata strip removed).
+
+    Night when the flash fired; otherwise when the mean HSV saturation is
+    below *night_saturation* (grey infrared frames) or the mean brightness
+    is below *night_brightness* (both on a 0–1 scale).  None when neither
+    the flash state nor the image is available.
+    """
+    if flash_fired:
+        return LIGHT_NIGHT
+    if image is None or image.size == 0:
+        return None if flash_fired is None else LIGHT_DAY
+    import cv2  # noqa: PLC0415
+
+    h, w = image.shape[:2]
+    scale = min(1.0, 512 / max(h, w))
+    small = (
+        cv2.resize(
+            image,
+            (max(1, int(w * scale)), max(1, int(h * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+        if scale < 1
+        else image
+    )
+    if small.ndim == 2 or small.shape[2] == 1:
+        return LIGHT_NIGHT if small.mean() / 255 < night_brightness else LIGHT_DAY
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    sat = hsv[..., 1].mean() / 255
+    val = hsv[..., 2].mean() / 255
+    return (
+        LIGHT_NIGHT if sat < night_saturation or val < night_brightness else LIGHT_DAY
+    )

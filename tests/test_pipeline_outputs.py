@@ -104,7 +104,10 @@ def test_photo_table_includes_blank_photos(run):
     assert list(photos["has_bird"]) == [False, True, False]
     assert list(photos["num_hummingbirds"]) == [0, 1, 0]
     assert set(photos["status"]) == {"ok"}
-    assert photos.loc[0, "datetime"] == "2025-04-07T06:32"  # blanks carry timestamps
+    assert (
+        photos.loc[0, "datetime"] == "2025-04-07T06:32:00"
+    )  # blanks carry timestamps
+    assert photos.loc[0, "time_source"] == "ocr"  # synthetic JPEGs carry no EXIF
     assert list(photos["detector_pass"]) == ["none", "direct", "none"]
     assert len(birds) == 1
 
@@ -244,3 +247,38 @@ def test_cli_requires_one_output_option(tmp_path):
     (tmp_path / "in").mkdir()
     res = CliRunner().invoke(cli, ["detect", "--input-dir", str(tmp_path / "in")])
     assert res.exit_code != 0 and "exactly one" in res.output
+
+
+def test_photo_record_uses_exif_time_and_flash(tmp_path):
+    """EXIF time (seconds) wins over the OCR strip; a fired flash means night."""
+    from unittest.mock import MagicMock, patch
+
+    from PIL import Image
+
+    from humming_bird_detection.data.metadata import PhotoMetadata
+    from humming_bird_detection.workflow.pipeline import process_photo
+
+    p = tmp_path / "x.jpg"
+    exif = Image.Exif()
+    exif[0x8769] = {36867: "2024:01:19 06:40:23", 37385: 1}
+    Image.new("RGB", (80, 60), (60, 140, 80)).save(p, exif=exif)
+    det = MagicMock()
+    det.detect.return_value = []
+    meta = PhotoMetadata("x", 70.0, "CAMERA 1", "19 JAN 2024", "06:41 AM")
+    cfg = {
+        "image": {"margin_px": 10},
+        "preprocessing": {"pad_fraction": 0.1},
+        "classifier": {"image_size": 224},
+        "metadata": {"ocr_all_photos": True},
+    }
+    with patch(
+        "humming_bird_detection.workflow.pipeline.parse_metadata", return_value=meta
+    ):
+        photo, _ = process_photo(p, det, MagicMock(), cfg)
+        assert photo["datetime"] == "2024-01-19T06:40:23"
+        assert photo["time_source"] == "exif"
+        assert photo["light"] == "night"
+        cfg["metadata"]["time_source"] = "ocr"
+        photo, _ = process_photo(p, det, MagicMock(), cfg)
+        assert photo["datetime"] == "2024-01-19T06:41:00"
+        assert photo["time_source"] == "ocr"

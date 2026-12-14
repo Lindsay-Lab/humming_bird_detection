@@ -29,6 +29,12 @@ metadata:
   ocr_all_photos: true     # TUNABLE: OCR date/time/camera on blank photos too, so each camera's
                            # recording span (first to last photo) is known; false skips OCR on
                            # blanks (faster, but blank rows then lack timestamps)
+  time_source: "exif"      # exif: EXIF DateTimeOriginal (seconds), falling back to the OCR strip
+                           # (minutes) per photo; ocr: the strip only (e.g. a camera with a wrong
+                           # EXIF clock). photos.csv `time_source` records which was used
+  night_saturation: 0.05   # TUNABLE: a frame without flash is `night` below this mean HSV
+                           # saturation (0-1; grey infrared frames). Day frames measured >= 0.25
+  night_brightness: 0.15   # TUNABLE: ... or below this mean brightness (0-1). Day frames >= 0.39
 
 classifier:
   model: "hbd_hummingbird_classifier_v1.pt"  # released classifier (`hbd models download`)
