@@ -205,3 +205,26 @@ def test_tile_windows_cover_frame(cols, rows):
         xs = sorted({t[0] for t in tiles})
         tw = tiles[0][2] - tiles[0][0]
         assert all(b - a < tw for a, b in zip(xs, xs[1:]))
+
+
+def test_partial_boxes_inside_and_sized():
+    rng = random.Random(0)
+    box = (100, 200, 500, 400)
+    area = 400 * 200
+    for b in pcd.partial_boxes(rng, box, 200):
+        assert box[0] <= b[0] < b[2] <= box[2] and box[1] <= b[1] < b[3] <= box[3]
+        frac = (b[2] - b[0]) * (b[3] - b[1]) / area
+        assert 0.15 <= frac <= 0.75
+
+
+def test_partial_views_keep_the_class(tmp_path):
+    ex = _make_export(tmp_path)
+    out = tmp_path / "out"
+    pcd.build(_args(ex, out, ["--partial-per-box", "2"]))
+    man = list(csv.DictReader((out / "manifest.csv").open()))
+    labels = [m for m in man if m["source"] == "label"]
+    parts = [m for m in man if m["source"] == "partial"]
+    assert len(parts) == 2 * len(labels)
+    cls_of_frame = {m["frame"]: m["class"] for m in labels}
+    assert all(m["class"] == cls_of_frame[m["frame"]] for m in parts)
+    assert all(m["class"] != "no_bird" for m in parts)

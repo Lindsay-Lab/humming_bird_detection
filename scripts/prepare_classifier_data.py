@@ -145,6 +145,32 @@ def random_negatives(
     return out
 
 
+def partial_boxes(
+    rng: random.Random,
+    box: tuple[int, int, int, int],
+    n: int,
+    area: tuple[float, float] = (0.3, 0.7),
+) -> list[tuple[int, int, int, int]]:
+    """*n* random sub-boxes of *box*, each covering a fraction *area* of it.
+
+    Partial views (a wing at the frame edge, a bird half behind the feeder)
+    must stay hummingbird or other_bird, not no_bird: the CPU pilot gave two
+    wing-only hummingbird crops P(no_bird) = 0.99.
+    """
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
+    out = []
+    for _ in range(n):
+        a = rng.uniform(*area)
+        r = rng.uniform(0.5, 2.0)  # aspect change relative to the box
+        sw = min(w, max(2, int(w * (a * r) ** 0.5)))
+        sh = min(h, max(2, int(h * (a / r) ** 0.5)))
+        sx = x1 + rng.randint(0, w - sw)
+        sy = y1 + rng.randint(0, h - sh)
+        out.append((sx, sy, sx + sw, sy + sh))
+    return out
+
+
 def class_of(label_name: str) -> str:
     return "hummingbird" if label_name == pdd.HB_CLASS_NAME else "other_bird"
 
@@ -316,6 +342,17 @@ def build(args: argparse.Namespace, miner=None) -> dict:
                 _save(
                     crop, f.split, class_of(name), f"{f.name}_lab{j}", "label", f, box
                 )
+                for q, sub in enumerate(partial_boxes(rng, box, args.partial_per_box)):
+                    crop = crop_and_resize(inf, sub, args.pad_fraction, args.size)
+                    _save(
+                        crop,
+                        f.split,
+                        class_of(name),
+                        f"{f.name}_lab{j}_part{q}",
+                        "partial",
+                        f,
+                        sub,
+                    )
 
             n_neg = 0
             if miner is not None:
@@ -425,7 +462,7 @@ def build(args: argparse.Namespace, miner=None) -> dict:
             s: {
                 c: {
                     src: counts[(s, c, src)]
-                    for src in ("label", "mined", "random", "extra")
+                    for src in ("label", "partial", "mined", "random", "extra")
                     if counts[(s, c, src)]
                 }
                 for c in CLASSES
@@ -471,6 +508,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     ap.add_argument("--mine-review-conf", type=float, default=0.5)
     ap.add_argument("--mined-per-frame", type=int, default=5)
+    ap.add_argument(
+        "--partial-per-box",
+        type=int,
+        default=1,
+        help="partial views (30-70 %% of the box) per labelled box, same class",
+    )
     ap.add_argument("--random-per-blank", type=int, default=2)
     ap.add_argument("--random-per-bird", type=int, default=1)
     ap.add_argument("--max-overlap", type=float, default=0.1)
