@@ -37,7 +37,10 @@ Upload the output folder to a new Roboflow project (YOLO format; classes
 4. leave a photo without boxes when it shows no bird.
 
 Label what you can see. A blurred shape you cannot identify as a bird is not a
-bird box. Export the project as YOLOv11.
+bird box. **Box partial birds too**: a hummingbird wing at the edge of the
+frame or a bird half hidden behind the feeder gets a box around its visible
+part, with its class. The classifier learns partial birds only from such
+boxes. Export the project as YOLOv11.
 
 ## 3. Score the run
 

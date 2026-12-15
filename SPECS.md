@@ -384,6 +384,17 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   patches called hummingbird 0.96 → 0.00. Only 5 true hummingbirds, and the
   negatives come from the same camera, so this supports the design but
   measures nothing to 99 %.
+- Pilot on the full local camera-01 set (6531 photos, 2026-12-15; v1
+  detectors at 0.25, boxes rescored with stretched crops): v1 makes 99
+  hummingbird box calls and 64 hummingbird visits, the pilot 45 calls and 30
+  visits; 69 boxes become no_bird. By the agent's visual check, about 43 of
+  the 45 pilot calls are hummingbirds. Most of the calls v1 alone made are
+  grackles on the lawn, feeder glass, wall edges and shadows. The pilot loses
+  at least two hummingbird visits whose only frames show a wing at the frame
+  edge (WSCT0327, WSCT4573; P(no_bird) 0.99). A second pilot with partial
+  views of the labelled crops did not fix them. Partial birds need boxes in
+  the labels; the labelling guide now asks for them, and V6b/V13 must count
+  such misses.
 - Part `-004` of the camera-01 download lies in
   `data/raw/roboflow_v4_labels/` instead of `data/raw/`.
 

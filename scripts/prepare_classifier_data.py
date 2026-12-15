@@ -153,9 +153,11 @@ def partial_boxes(
 ) -> list[tuple[int, int, int, int]]:
     """*n* random sub-boxes of *box*, each covering a fraction *area* of it.
 
-    Partial views (a wing at the frame edge, a bird half behind the feeder)
-    must stay hummingbird or other_bird, not no_bird: the CPU pilot gave two
-    wing-only hummingbird crops P(no_bird) = 0.99.
+    Meant for partial views (a wing at the frame edge, a bird half behind
+    the feeder), which must stay hummingbird or other_bird, not no_bird: the
+    CPU pilot gave two wing-only hummingbird crops P(no_bird) = 0.99.  A
+    second pilot with one partial view per crop did not change that (both
+    stayed at P(hummingbird) < 0.01), so the option is off by default.
     """
     x1, y1, x2, y2 = box
     w, h = x2 - x1, y2 - y1
@@ -511,8 +513,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument(
         "--partial-per-box",
         type=int,
-        default=1,
-        help="partial views (30-70 %% of the box) per labelled box, same class",
+        default=0,
+        help="partial views (30-70 %% of the box) per labelled box, same class "
+        "(off by default: no effect in the CPU pilot)",
     )
     ap.add_argument("--random-per-blank", type=int, default=2)
     ap.add_argument("--random-per-bird", type=int, default=1)
