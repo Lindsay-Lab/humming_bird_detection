@@ -376,6 +376,14 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   tile grid it finds 0.6 per frame (80-frame sample), and they are the
   structured false positives: feeder perches, feeder base, glass, wall edges,
   a shadow. `prepare_classifier_data.py` mines on tiles by default.
+- CPU pilot of the three-class design (2026-12-15,
+  `reports/pilot_three_class/`, local only): v1 crops plus no_bird mined on
+  camera-01 frames 1–1000, 8 epochs. On 78 later camera-01 boxes (user labels
+  where the reviewed box is clear, else agent labels): hummingbird calls 22 →
+  6, correct 4 → 4, no_bird boxes called hummingbird 11/11 → 1/11, background
+  patches called hummingbird 0.96 → 0.00. Only 5 true hummingbirds, and the
+  negatives come from the same camera, so this supports the design but
+  measures nothing to 99 %.
 - Part `-004` of the camera-01 download lies in
   `data/raw/roboflow_v4_labels/` instead of `data/raw/`.
 
