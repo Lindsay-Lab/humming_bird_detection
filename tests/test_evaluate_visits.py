@@ -165,6 +165,25 @@ def test_yolo_export_labels(tmp_path):
     assert (r["visit_precision"]["k"], r["visit_precision"]["n"]) == (1, 2)
 
 
+def test_roboflow_renamed_labels_match_run_photos(tmp_path):
+    # Roboflow exports X.jpg as X_jpg.rf.<hash>.txt; subfolders arrive as a__b.
+    assert ev._stem_key("a_JPG.rf.0f3c") == ev._stem_key("a.jpg") == "a"
+    assert ev._stem_key("cam1/WSCT0001.JPG") == "cam1__WSCT0001"
+    assert ev._stem_key("cam1__WSCT0001_JPG.rf.ab12") == "cam1__WSCT0001"
+    ex = tmp_path / "export"
+    (ex / "train" / "labels").mkdir(parents=True)
+    (ex / "data.yaml").write_text("names: ['bananaquit', 'hummingbird']\n")
+    cx, cy, w, h = 0.15, 0.1875, 0.1, 0.125
+    lab = ex / "train" / "labels"
+    for f in ("a", "b", "c"):
+        (lab / f"{f}_jpg.rf.0a1b2c.txt").write_text(f"1 {cx} {cy} {w} {h}\n")
+    (lab / "d_jpg.rf.0a1b2c.txt").write_text("")
+    (lab / "e_jpg.rf.0a1b2c.txt").write_text(f"0 {cx} {cy} {w} {h}\n")
+    r = _score(tmp_path, ex, 0.25, 0.5)
+    assert (r["visit_recall"]["k"], r["visit_recall"]["n"]) == (1, 2)
+    assert r["photos"] == 5
+
+
 def test_stage_links_val_frames(tmp_path):
     ex = tmp_path / "export"
     (ex / "train" / "images").mkdir(parents=True)

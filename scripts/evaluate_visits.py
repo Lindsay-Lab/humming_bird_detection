@@ -52,6 +52,7 @@ import csv
 import importlib.util
 import json
 import math
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -116,8 +117,22 @@ def iou(a, b) -> float:
 # ---------------------------------------------------------------------------
 
 
+_IMG_EXTS = {".jpg", ".jpeg", ".png"}
+# Roboflow renames X.JPG to X_JPG.rf.<hash>.jpg (and X_JPG.rf.<hash>.txt).
+_RF_SUFFIX = re.compile(r"_(jpe?g|png)\.rf\.[0-9a-f]+$", re.IGNORECASE)
+
+
 def _stem_key(filename: str) -> str:
-    return Path(str(filename)).stem
+    """Photo key shared by run tables and label files.
+
+    Drops the image extension and Roboflow's ``_JPG.rf.<hash>`` suffix, and
+    joins subfolders with ``__`` as ``export_prelabels.py`` does, so a run on
+    the original photos matches the Roboflow export of its draft labels.
+    """
+    p = Path(str(filename))
+    if p.suffix.lower() in _IMG_EXTS:
+        p = p.with_suffix("")
+    return _RF_SUFFIX.sub("", p.as_posix().replace("/", "__"))
 
 
 def read_labels_yolo(
@@ -128,7 +143,7 @@ def read_labels_yolo(
     names = pdd.read_names(export)
     out: dict[str, list] = {}
     for lbl in export.glob("*/labels/*.txt"):
-        key = lbl.stem
+        key = _stem_key(lbl.stem)
         if key not in sizes:
             continue
         w, h = sizes[key]
