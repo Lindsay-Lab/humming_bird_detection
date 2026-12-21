@@ -296,7 +296,9 @@ def score_one(
     photo_in_pred_hb_visit = pr_photos["visit_id"].isin(pr_hb_ids)
     good = hit & photo_in_pred_hb_visit
 
-    gt_hb_visits = gt_visits[gt_visits["stream"] == "hummingbird"]["visit_id"]
+    # Only labelled hummingbird photos are birds in the label table, so every
+    # label visit is a hummingbird visit, whatever split_by_hummingbird says.
+    gt_hb_visits = gt_visits["visit_id"]
     gt_vid = gt_photos["visit_id"]
     rec_k = sum(bool(good[gt_vid == v].any()) for v in gt_hb_visits)
     prec_k = sum(bool(good[pr_photos["visit_id"] == v].any()) for v in pr_hb_ids)

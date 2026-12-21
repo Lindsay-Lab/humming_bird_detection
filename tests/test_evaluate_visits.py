@@ -150,6 +150,18 @@ def test_min_photos_drops_single_photo_visits(tmp_path):
     assert r["visit_precision"]["n"] == 0 and r["visit_recall"]["k"] == 0
 
 
+def test_label_visits_counted_without_hummingbird_split(tmp_path):
+    from humming_bird_detection.workflow.visits import VisitConfig
+
+    photos, birds = ev.load_run(_run_dir(tmp_path))
+    labels = ev.read_labels_csv(_labels_csv(tmp_path))
+    vc = VisitConfig(split_by_hummingbird=False)
+    r = ev.score_one(photos, birds, labels, vc, 0.25, 0.5, 0.3)
+    # Same labelled hummingbird visits as with the split: {a, b} and {c}.
+    assert r["labelled_hummingbird_visits"] == 2
+    assert r["visit_recall"]["n"] == 2
+
+
 def test_yolo_export_labels(tmp_path):
     ex = tmp_path / "export"
     (ex / "valid" / "labels").mkdir(parents=True)
