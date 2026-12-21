@@ -13,8 +13,9 @@ Two sub-commands:
 Label sources (``--labels``):
 
 * a Roboflow YOLO export directory (``data.yaml``, ``*/labels/*.txt``); the
-  label file of photo ``X.jpg`` is ``X.txt``; class ``hummingbird`` is a
-  hummingbird, every other class an other bird;
+  label file of photo ``X.jpg`` is ``X.txt`` or Roboflow's ``X_jpg.rf.<hash>.txt``
+  (photo ``sub/X.jpg``: ``sub__X``, as ``export_prelabels.py`` names it);
+  class ``hummingbird`` is a hummingbird, every other class an other bird;
 * a CSV with columns ``filename, x1, y1, x2, y2, class`` (pixels in the full
   photo, class ``hummingbird`` / ``other_bird``; a photo listed with empty
   coordinates is a labelled blank).  Photos absent from the CSV are skipped.
