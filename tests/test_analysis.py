@@ -88,3 +88,22 @@ def test_all_other_set_reports_high_certainty():
     assert summary["mean_classifier_certainty"] == pytest.approx(0.55, abs=1e-3)
     assert "mean_hummingbird_conf" not in summary
     assert summary["mean_other_conf"] == pytest.approx(0.45, abs=1e-3)
+
+
+def test_report_does_not_count_no_bird_boxes(tmp_path):
+    """Boxes the three-class classifier called no_bird are not bird detections."""
+    import json
+
+    from humming_bird_detection.workflow.analysis import (
+        export_summary_json,
+        generate_report,
+    )
+
+    df = _mixed_df()
+    df["class"] = ["hummingbird", "no_bird"]
+    df.attrs["total_images"] = 1
+    report = generate_report(df)
+    assert "Total bird detections   :        1" in report
+    assert "Other bird detections   :        0" in report
+    data = json.loads(export_summary_json(df, tmp_path / "s.json").read_text())
+    assert data["summary"]["total_detections"] == 1

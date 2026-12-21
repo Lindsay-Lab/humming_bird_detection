@@ -23,6 +23,15 @@ _CAMERA_DTYPE = pd.StringDtype()
 _DATE_TIME_FORMAT = "%d %b %Y %I:%M %p"
 
 
+def _birds_only(df: pd.DataFrame) -> pd.DataFrame:
+    """Rows of *df* that are birds: boxes the classifier called no_bird are dropped."""
+    if "class" not in df.columns:
+        return df
+    out = df[df["class"] != "no_bird"]
+    out.attrs = dict(df.attrs)
+    return out
+
+
 def _classifier_certainty(df: pd.DataFrame) -> pd.Series:
     """Return the classifier's confidence in its *predicted* class."""
     return classifier_certainty(df)
@@ -375,6 +384,7 @@ def generate_report(df: pd.DataFrame, cfg: dict | None = None) -> str:
     str
         Multi-line plain-text report suitable for `click.echo`.
     """
+    df = _birds_only(df)
     summary = compute_summary(df)
     per_camera = compute_per_camera(df)
     hourly = compute_hourly_activity(df)
@@ -560,6 +570,7 @@ def export_summary_json(
     """
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    df = _birds_only(df)
 
     summary = compute_summary(df)
     per_camera = compute_per_camera(df)
@@ -633,6 +644,7 @@ def generate_plots(
     list[Path]
         Absolute paths to the generated plot files.
     """
+    df = _birds_only(df)
     import matplotlib
 
     matplotlib.use("Agg")  # non-interactive backend
