@@ -65,9 +65,7 @@ def load_run_data(run_stem: str, models_dir: Path) -> dict[str, Any]:
     with open(base.with_name(f"{run_stem}_metadata.json")) as f:
         metadata = json.load(f)
 
-    model_metrics = pd.read_csv(
-        base.with_name(f"{run_stem}_wandb_model_metrics.csv")
-    )
+    model_metrics = pd.read_csv(base.with_name(f"{run_stem}_wandb_model_metrics.csv"))
 
     system_metrics = pd.read_csv(
         base.with_name(f"{run_stem}_wandb_system_metrics.csv")
@@ -119,7 +117,10 @@ def plot_loss_accuracy(model_metrics: pd.DataFrame) -> str:
     ax1.plot(epochs, model_metrics["val/loss"], color="#e53935", lw=1.5, label="Val")
     best = model_metrics[best_epoch_mask]
     ax1.axvline(
-        best["_step"].iloc[0], color="#888888", ls="--", lw=1,
+        best["_step"].iloc[0],
+        color="#888888",
+        ls="--",
+        lw=1,
         label=f"Best (epoch {int(best['_step'].iloc[0])})",
     )
     ax1.set_xlabel("Epoch", fontsize=8, color="#666666")
@@ -128,8 +129,12 @@ def plot_loss_accuracy(model_metrics: pd.DataFrame) -> str:
     _set_style(ax1, "Loss")
 
     # Accuracy
-    ax2.plot(epochs, model_metrics["train/accuracy"], color=GREEN, lw=1.5, label="Train")
-    ax2.plot(epochs, model_metrics["val/accuracy"], color="#e53935", lw=1.5, label="Val")
+    ax2.plot(
+        epochs, model_metrics["train/accuracy"], color=GREEN, lw=1.5, label="Train"
+    )
+    ax2.plot(
+        epochs, model_metrics["val/accuracy"], color="#e53935", lw=1.5, label="Val"
+    )
     ax2.axvline(best["_step"].iloc[0], color="#888888", ls="--", lw=1)
     ax2.set_xlabel("Epoch", fontsize=8, color="#666666")
     ax2.set_ylabel("Accuracy", fontsize=8, color="#666666")
@@ -147,13 +152,24 @@ def plot_f1_precision_recall(model_metrics: pd.DataFrame) -> str:
 
     epochs = model_metrics["_step"].astype(int)
 
-    ax.plot(epochs, model_metrics["val/precision"], color="#1565c0", lw=1.5, label="Precision")
-    ax.plot(epochs, model_metrics["val/recall"], color="#e65100", lw=1.5, label="Recall")
+    ax.plot(
+        epochs,
+        model_metrics["val/precision"],
+        color="#1565c0",
+        lw=1.5,
+        label="Precision",
+    )
+    ax.plot(
+        epochs, model_metrics["val/recall"], color="#e65100", lw=1.5, label="Recall"
+    )
     ax.plot(epochs, model_metrics["val/f1"], color=DARK_GREEN, lw=2.0, label="F1")
 
     best = model_metrics[model_metrics["val/is_best"].astype(bool)]
     ax.axvline(
-        best["_step"].iloc[0], color="#888888", ls="--", lw=1,
+        best["_step"].iloc[0],
+        color="#888888",
+        ls="--",
+        lw=1,
         label=f"Best (epoch {int(best['_step'].iloc[0])})",
     )
 
@@ -201,7 +217,9 @@ def plot_system_gpu(system_metrics: pd.DataFrame) -> str:
 
     # GPU memory %
     ax = axes[1]
-    ax.fill_between(df["min_rt"], df["system.gpu.0.memory"], alpha=0.3, color="#1565c0")
+    ax.fill_between(
+        df["min_rt"], df["system.gpu.0.memory"], alpha=0.3, color="#1565c0"
+    )
     ax.plot(df["min_rt"], df["system.gpu.0.memory"], color="#1565c0", lw=1.0)
     ax.set_ylabel("GPU mem %", fontsize=8, color="#666666")
     ax.set_ylim(0, 100)
@@ -293,13 +311,14 @@ def build_report(
     best_row = model_metrics[model_metrics["_step"] == best_epoch]
     best = best_row.iloc[0] if len(best_row) > 0 else model_metrics.iloc[-1]
 
-    runtime_s = system_metrics["_runtime"].iloc[-1] - system_metrics["_runtime"].iloc[0]
+    runtime_s = (
+        system_metrics["_runtime"].iloc[-1] - system_metrics["_runtime"].iloc[0]
+    )
     runtime_m, runtime_s = divmod(int(runtime_s), 60)
 
     # Training log summary — extract per-epoch lines
     epoch_lines = [
-        ln for ln in output_log.splitlines()
-        if "Epoch" in ln and "train_loss" in ln
+        ln for ln in output_log.splitlines() if "Epoch" in ln and "train_loss" in ln
     ]
 
     # Build markdown
@@ -324,9 +343,13 @@ def build_report(
         lines.append("| Resource | Value |")
         lines.append("|----------|-------|")
         lines.append(f"| Host | `{wb_meta.get('host', '?')}` |")
-        lines.append(f"| GPU | {wb_meta.get('gpu', '?')} ×{wb_meta.get('gpu_count', '?')} |")
+        lines.append(
+            f"| GPU | {wb_meta.get('gpu', '?')} ×{wb_meta.get('gpu_count', '?')} |"
+        )
         if gpu_info:
-            lines.append(f"| GPU memory | {_bytes_to_gb(gpu_info.get('memoryTotal', 0))} |")
+            lines.append(
+                f"| GPU memory | {_bytes_to_gb(gpu_info.get('memoryTotal', 0))} |"
+            )
             lines.append(f"| CUDA cores | {gpu_info.get('cudaCores', '?')} |")
             lines.append(f"| Architecture | {gpu_info.get('architecture', '?')} |")
         lines.append(f"| CPU cores | {wb_meta.get('cpu_count', '?')} |")
@@ -360,7 +383,9 @@ def build_report(
     lines.append("")
     lines.append("| Metric | Value | Epoch |")
     lines.append("|--------|-------|-------|")
-    lines.append(f"| Best val loss | {res['best_val_loss']:.4f} | {int(res['best_epoch'])} |")
+    lines.append(
+        f"| Best val loss | {res['best_val_loss']:.4f} | {int(res['best_epoch'])} |"
+    )
     lines.append(
         f"| Val accuracy at best | {best['val/accuracy']:.4f} | {int(best['_step'])} |"
     )
@@ -370,9 +395,7 @@ def build_report(
     lines.append(
         f"| Val recall at best | {best['val/recall']:.4f} | {int(best['_step'])} |"
     )
-    lines.append(
-        f"| Val F1 at best | {best['val/f1']:.4f} | {int(best['_step'])} |"
-    )
+    lines.append(f"| Val F1 at best | {best['val/f1']:.4f} | {int(best['_step'])} |")
     lines.append(f"| Training duration | {runtime_m}m {runtime_s}s | — |")
     lines.append("")
 
