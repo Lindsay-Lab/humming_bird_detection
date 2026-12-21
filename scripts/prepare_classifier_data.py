@@ -402,7 +402,7 @@ def build(args: argparse.Namespace, miner=None) -> dict:
                 print(f"  {i}/{len(frames)} frames", flush=True)
 
     # Extra labelled images (e.g. other species): whole image is the box.
-    for spec in args.extra or []:
+    for e, spec in enumerate(args.extra or []):
         cls, _, folder = spec.partition("=")
         if cls not in CLASSES:
             raise SystemExit(f"--extra class must be one of {CLASSES}, got {cls!r}")
@@ -415,7 +415,9 @@ def build(args: argparse.Namespace, miner=None) -> dict:
             box = (0, 0, img.shape[1], img.shape[0])
             crop = crop_and_resize(img, box, 0.0, args.size)
             split = _split_of_name(p.name, args.val_fraction, args.seed)
-            _save(crop, split, cls, f"extra_{p.stem}", "extra", None, None)
+            # Folder index and sub-path keep same-named images apart.
+            rel = p.relative_to(folder).with_suffix("").as_posix().replace("/", "__")
+            _save(crop, split, cls, f"extra{e}_{rel}", "extra", None, None)
 
     # Cap no_bird per split relative to the bird crops; mined before random.
     for split in ("train", "val"):

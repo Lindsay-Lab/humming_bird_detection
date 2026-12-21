@@ -113,6 +113,8 @@ def test_build_end_to_end(tmp_path):
     extra.mkdir()
     for i in range(10):
         Image.new("RGB", (40, 30), (10, 10, 10)).save(extra / f"g{i}.jpg")
+    (extra / "sub").mkdir()  # same file name in a subfolder: a separate crop
+    Image.new("RGB", (40, 30), (10, 10, 10)).save(extra / "sub" / "g0.jpg")
     out = tmp_path / "out"
     args = _args(
         ex,
@@ -156,7 +158,8 @@ def test_build_end_to_end(tmp_path):
     review = list(csv.DictReader((out / "review_candidates.csv").open()))
     assert review and all(float(r["det_conf"]) >= 0.5 for r in review)
     # extras
-    assert sum(m["source"] == "extra" for m in man) == 10
+    assert sum(m["source"] == "extra" for m in man) == 11
+    assert len({m["file"] for m in man}) == len(man)
     # files exist, letterboxed squares of the requested size
     for m in man[:20]:
         img = Image.open(out / m["file"])
