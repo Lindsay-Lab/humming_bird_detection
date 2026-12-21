@@ -176,8 +176,14 @@ class BirdDetector:
     def _detect_direct(self, image: np.ndarray) -> list[Detection]:
         """Single-pass YOLO inference on the full (or pre-cropped) image."""
         try:
+            # Pass the threshold to YOLO: its own default floor (conf=0.25)
+            # otherwise silently overrides any lower configured threshold.
             results = self._model(
-                image, verbose=False, device=self.device, imgsz=self.imgsz
+                image,
+                verbose=False,
+                device=self.device,
+                imgsz=self.imgsz,
+                conf=self.confidence_threshold,
             )
         except RuntimeError as e:
             if "out of memory" in str(e).lower():

@@ -311,3 +311,91 @@ def test_temperature_not_affected_by_time_repair():
     assert result.temperature == 69.0
     assert result.camera_id == "CAMERA 5"
     assert result.date == "08 FEB 2024"
+
+
+# ---------------------------------------------------------------------------
+# EXIF capture time and light regime (SPECS.md V1)
+# ---------------------------------------------------------------------------
+
+import datetime as _dt  # noqa: E402
+
+from humming_bird_detection.data.metadata import (  # noqa: E402
+    capture_time,
+    light_regime,
+    read_exif,
+)
+
+
+def _jpeg(
+    path, color=(40, 120, 60), when: str | None = None, flash: int | None = None
+):
+    img = Image.new("RGB", (64, 48), color=color)
+    exif = Image.Exif()
+    sub = {}
+    if when is not None:
+        sub[36867] = when
+    if flash is not None:
+        sub[37385] = flash
+    if sub:
+        exif[0x8769] = sub
+    img.save(path, exif=exif)
+    return path
+
+
+def test_read_exif_time_and_flash(tmp_path):
+    p = _jpeg(tmp_path / "a.jpg", when="2024:01:19 06:40:23", flash=1)
+    info = read_exif(p)
+    assert info.datetime == _dt.datetime(2024, 1, 19, 6, 40, 23)
+    assert info.flash_fired is True
+
+
+def test_read_exif_flash_bit0_only(tmp_path):
+    # 0x10 = "flash did not fire, compulsory mode": bit 0 clear.
+    assert read_exif(_jpeg(tmp_path / "a.jpg", flash=0x10)).flash_fired is False
+
+
+def test_read_exif_missing(tmp_path):
+    info = read_exif(_jpeg(tmp_path / "a.jpg"))
+    assert info.datetime is None and info.flash_fired is None
+    assert read_exif(tmp_path / "nope.jpg").datetime is None
+
+
+def test_read_exif_unset_clock_is_missing(tmp_path):
+    assert (
+        read_exif(_jpeg(tmp_path / "a.jpg", when="1970:01:01 00:00:00")).datetime
+        is None
+    )
+
+
+def test_capture_time_prefers_exif_then_falls_back_to_ocr():
+    exif = _dt.datetime(2024, 1, 19, 6, 40, 23)
+    assert capture_time(exif, "19 JAN 2024", "06:40 AM") == (exif, "exif")
+    assert capture_time(None, "19 JAN 2024", "06:40 AM") == (
+        _dt.datetime(2024, 1, 19, 6, 40),
+        "ocr",
+    )
+    assert capture_time(exif, "19 JAN 2024", "06:41 AM", prefer="ocr")[1] == "ocr"
+    assert capture_time(None, None, None) == (None, None)
+    with pytest.raises(ValueError):
+        capture_time(exif, None, None, prefer="gps")
+
+
+def test_light_flash_means_night():
+    day = np.full((40, 60, 3), (60, 140, 80), dtype=np.uint8)
+    assert light_regime(day, flash_fired=True) == "night"
+    assert light_regime(day, flash_fired=False) == "day"
+
+
+def test_light_grey_frame_is_night():
+    grey = np.full((40, 60, 3), 120, dtype=np.uint8)
+    assert light_regime(grey, flash_fired=None) == "night"
+
+
+def test_light_dark_frame_is_night():
+    dark = np.full((40, 60, 3), (10, 25, 15), dtype=np.uint8)
+    assert light_regime(dark, flash_fired=False) == "night"
+
+
+def test_light_unknown_without_image_or_flash():
+    assert light_regime(None, flash_fired=None) is None
+    assert light_regime(None, flash_fired=False) == "day"

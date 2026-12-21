@@ -168,34 +168,16 @@ def test_empty_dataframe_returns_is_duplicate_column():
 # ---------------------------------------------------------------------------
 
 
-def test_build_postprocessors_with_deduplication_key():
+def test_build_postprocessors_no_longer_handles_deduplication():
+    """Duplicate flags moved to workflow.visits (SPECS.md V2)."""
     cfg = {"deduplication": {"window_seconds": 18}}
-    procs = build_postprocessors(cfg)
-    assert len(procs) == 1
+    assert build_postprocessors(cfg) == []
 
 
 def test_build_postprocessors_without_deduplication_key():
     cfg = {"image": {"margin_px": 272}}
     procs = build_postprocessors(cfg)
     assert len(procs) == 0
-
-
-def test_build_postprocessors_produces_working_flag_duplicates():
-    cfg = {"deduplication": {"window_seconds": 15}}
-    procs = build_postprocessors(cfg)
-    df = _make_df(
-        [
-            _row("a.jpg", "06:30 AM"),
-            _row("b.jpg", "06:30 AM"),
-        ]
-    )
-    result = procs[0](df)
-    assert "is_duplicate" in result.columns
-    dup_by_file = result.drop_duplicates("filename").set_index("filename")[
-        "is_duplicate"
-    ]
-    assert dup_by_file["a.jpg"] == False
-    assert dup_by_file["b.jpg"] == True
 
 
 def test_build_postprocessors_with_suspected_duplicates_key():
@@ -210,7 +192,7 @@ def test_build_postprocessors_with_both_keys():
         "suspected_duplicates": {"window_seconds": 60},
     }
     procs = build_postprocessors(cfg)
-    assert len(procs) == 2
+    assert len(procs) == 1
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""EfficientNetV2-S hummingbird binary classifier — inference and training."""
+"""EfficientNetV2-S hummingbird classifier (binary v1 or three-class v2) — inference and training."""
 
 from __future__ import annotations
 
@@ -34,19 +34,41 @@ _VAL_TRANSFORMS = transforms.Compose(
 )
 
 
-def _build_model() -> nn.Module:
-    """Return EfficientNetV2-S with a binary classification head."""
+# Class sets.  Binary (release v1): one logit, sigmoid = P(hummingbird).
+# Three-class (SPECS.md V5): softmax over the ImageFolder order of the
+# training directories, stored in the checkpoint.
+BINARY_CLASSES = ("hummingbird", "other")
+THREE_CLASSES = ("hummingbird", "no_bird", "other_bird")
+# Fixed column order of predict_proba(), whatever the model's own order.
+PROBA_CLASSES = ("hummingbird", "other_bird", "no_bird")
+CHECKPOINT_FORMAT = "hbd-classifier-v2"
+
+
+def _build_model(n_outputs: int = 1, pretrained: bool = True) -> nn.Module:
+    """Return EfficientNetV2-S with an *n_outputs* head (1 = binary logit)."""
     backbone = models.efficientnet_v2_s(
-        weights=models.EfficientNet_V2_S_Weights.IMAGENET1K_V1
+        weights=models.EfficientNet_V2_S_Weights.IMAGENET1K_V1 if pretrained else None
     )
     in_features = backbone.classifier[1].in_features
     backbone.classifier = nn.Sequential(
         nn.Dropout(p=0.3),
-        nn.Linear(in_features, 1),  # single logit + BCEWithLogitsLoss: numerically
-        # stabler than 2-class softmax and natural for binary tasks with class
-        # imbalance (pos_weight can be set per-sample without extra arguments).
+        nn.Linear(in_features, n_outputs),
     )
     return backbone
+
+
+def _read_checkpoint(path: Path, device: str) -> tuple[dict, tuple[str, ...]]:
+    """Return (state_dict, classes) from a v1 (bare state_dict) or v2 checkpoint."""
+    obj = torch.load(path, map_location=device, weights_only=True)
+    if isinstance(obj, dict) and obj.get("format") == CHECKPOINT_FORMAT:
+        return obj["state_dict"], tuple(obj["classes"])
+    n_out = obj["classifier.1.weight"].shape[0]
+    if n_out != 1:
+        raise ValueError(
+            f"{path}: bare state_dict with {n_out} outputs; three-class "
+            "checkpoints must carry their class names (format hbd-classifier-v2)"
+        )
+    return obj, BINARY_CLASSES
 
 
 class HummingbirdClassifier:
@@ -56,28 +78,43 @@ class HummingbirdClassifier:
         device: str = "cpu",
         confidence_threshold: float = 0.5,
     ) -> None:
-        """Load weights from model_path, or initialise from ImageNet backbone."""
+        """Load weights from model_path, or initialise from ImageNet backbone.
+
+        Binary (v1) and three-class (v2) checkpoints both load; ``classes``
+        tells which.  ``confidence_threshold`` applies to P(hummingbird) in
+        both cases.
+        """
         self.device = device
         self.confidence_threshold = confidence_threshold
-        self._model = _build_model()
-
+        self.classes: tuple[str, ...] = BINARY_CLASSES
+        state = None
         if model_path is not None:
             resolved = Path(model_path)
             if resolved.exists():
-                state = torch.load(resolved, map_location=device, weights_only=True)
-                self._model.load_state_dict(state)
-                logger.info("Loaded classifier weights from %s", resolved)
+                state, self.classes = _read_checkpoint(resolved, device)
             else:
                 logger.warning(
                     "model_path '%s' does not exist; using ImageNet-pretrained backbone",
                     resolved,
                 )
-
+        n_out = 1 if self.binary else len(self.classes)
+        # A checkpoint replaces every weight, so skip the ImageNet download.
+        self._model = _build_model(n_out, pretrained=state is None)
+        if state is not None:
+            self._model.load_state_dict(state)
+            logger.info(
+                "Loaded classifier weights from %s (classes: %s)",
+                model_path,
+                ", ".join(self.classes),
+            )
         self._model.to(device)
         self._model.eval()
 
-    def predict(self, images: list[np.ndarray]) -> list[tuple[int, float]]:
-        """Classify a list of 224×224 BGR uint8 arrays as hummingbird (1) or other (0)."""
+    @property
+    def binary(self) -> bool:
+        return tuple(self.classes) == BINARY_CLASSES
+
+    def _batch(self, images: list[np.ndarray]) -> torch.Tensor:
         from PIL import Image as PILImage  # noqa: PLC0415
 
         tensors = []
@@ -85,17 +122,51 @@ class HummingbirdClassifier:
             rgb = bgr[:, :, ::-1].copy()
             pil = PILImage.fromarray(rgb.astype(np.uint8))
             tensors.append(_VAL_TRANSFORMS(pil))
+        return torch.stack(tensors).to(self.device)
 
-        batch = torch.stack(tensors).to(self.device)
+    def predict_proba(self, images: list[np.ndarray]) -> np.ndarray:
+        """(N, 3) probabilities in PROBA_CLASSES order; binary models give NaN no_bird."""
+        if not images:
+            return np.zeros((0, 3))
         with torch.no_grad():
-            logits = self._model(batch).squeeze(1)
-            probs = torch.sigmoid(logits)
+            out = self._model(self._batch(images))
+        if self.binary:
+            p = torch.sigmoid(out.squeeze(1)).cpu().numpy().astype(float)
+            return np.stack([p, 1 - p, np.full_like(p, np.nan)], axis=1)
+        probs = torch.softmax(out, dim=1).cpu().numpy().astype(float)
+        idx = [self.classes.index(c) for c in PROBA_CLASSES]
+        return probs[:, idx]
 
-        results: list[tuple[int, float]] = []
-        for p in probs.tolist():
-            label = 1 if p >= self.confidence_threshold else 0
-            results.append((label, float(p)))
-        return results
+    def classify(self, images: list[np.ndarray]) -> list[dict]:
+        """Per crop: class and the three probabilities.
+
+        The class is ``hummingbird`` when P(hummingbird) >= the threshold,
+        else the more probable of ``other_bird`` and ``no_bird``.
+        """
+        rows = []
+        for p_hb, p_other, p_none in self.predict_proba(images):
+            if p_hb >= self.confidence_threshold:
+                cls = "hummingbird"
+            elif np.isnan(p_none) or p_other >= p_none:
+                cls = "other_bird"
+            else:
+                cls = "no_bird"
+            rows.append(
+                {
+                    "class": cls,
+                    "p_hummingbird": float(p_hb),
+                    "p_other_bird": float(p_other),
+                    "p_no_bird": None if np.isnan(p_none) else float(p_none),
+                }
+            )
+        return rows
+
+    def predict(self, images: list[np.ndarray]) -> list[tuple[int, float]]:
+        """Classify 224×224 BGR uint8 arrays: (1 if hummingbird else 0, P(hummingbird))."""
+        return [
+            (1 if r["class"] == "hummingbird" else 0, r["p_hummingbird"])
+            for r in self.classify(images)
+        ]
 
     def train_model(
         self,
@@ -112,8 +183,11 @@ class HummingbirdClassifier:
     ) -> dict:
         """Fine-tune the classifier on labelled crops.
 
-        Each of ``train_dir`` / ``val_dir`` must contain two sub-directories:
-        ``hummingbird/`` and ``other/``.  Uses ``ImageFolder`` to load data.
+        ``train_dir`` / ``val_dir`` hold ImageFolder sub-directories, either
+        ``hummingbird/`` and ``other/`` (binary, one logit, BCE with
+        ``pos_weight``) or ``hummingbird/``, ``other_bird/`` and ``no_bird/``
+        (three classes, softmax, class-weighted cross-entropy).  The head is
+        rebuilt to match; the backbone is kept.
 
         Training proceeds in two phases:
         - Phase 1 (epochs 1–5): backbone frozen, only the classification head
@@ -130,7 +204,11 @@ class HummingbirdClassifier:
 
         Early stopping monitors validation loss; the best checkpoint is saved
         at ``output_path`` (defaults to
-        ``project_paths.models / "hummingbird_classifier.pt"``).
+        ``project_paths.models / "hummingbird_classifier.pt"``): a bare
+        state_dict for binary models (release v1 format), a dict with the
+        class names for three-class models.  Validation precision and recall
+        are those of the hummingbird class under the decision rule of
+        :meth:`classify` at threshold 0.5.
 
         Returns ``{"best_val_loss": float, "best_epoch": int}``.
         """
@@ -150,7 +228,7 @@ class HummingbirdClassifier:
                 transforms.RandomAffine(
                     degrees=0,
                     translate=(0.1, 0.1),  # shift up to 10% of image dims
-                    scale=(0.9, 1.1),  # zoom ±15%
+                    scale=(0.9, 1.1),  # zoom ±10%
                 ),
                 transforms.ColorJitter(brightness=0.4, contrast=0.3, saturation=0.2),
                 transforms.Resize((224, 224)),
@@ -164,32 +242,83 @@ class HummingbirdClassifier:
         )
         val_dataset = datasets.ImageFolder(str(val_dir), transform=_VAL_TRANSFORMS)
 
-        # ImageFolder sorts subdirs alphabetically: hummingbird→0, other→1.
-        # The model is trained to output high logits for hummingbird (positive=1).
-        # We remap so that hummingbird samples get target=1 in BCEWithLogitsLoss.
         hb_idx = train_dataset.class_to_idx.get("hummingbird")
         if hb_idx is None:
             raise ValueError(
                 "Expected a 'hummingbird' subdirectory inside train_dir; "
                 f"found classes: {list(train_dataset.class_to_idx.keys())}"
             )
-
-        n_positive = sum(1 for _, lbl in train_dataset.samples if lbl == hb_idx)
-        n_negative = len(train_dataset) - n_positive
-        if n_positive == 0 or n_negative == 0:
+        found = tuple(train_dataset.classes)
+        if found == THREE_CLASSES:
+            multiclass = True
+        elif set(found) == set(BINARY_CLASSES):
+            multiclass = False
+        else:
             raise ValueError(
-                f"Training set must contain both classes; "
-                f"found {n_positive} hummingbird and {n_negative} other samples."
+                f"Classes {found} are neither {BINARY_CLASSES} nor {THREE_CLASSES}"
             )
-        pos_weight = torch.tensor([n_negative / n_positive], dtype=torch.float32).to(
-            self.device
+        if tuple(val_dataset.classes) != found:
+            raise ValueError(
+                f"val classes {val_dataset.classes} differ from train classes {found}"
+            )
+
+        counts = np.bincount(
+            [lbl for _, lbl in train_dataset.samples], minlength=len(found)
         )
-        logger.info(
-            "Training set: %d hummingbird, %d other  →  pos_weight=%.3f",
-            n_positive,
-            n_negative,
-            pos_weight.item(),
-        )
+        if (counts == 0).any():
+            raise ValueError(
+                "Training set must contain every class; counts per class: "
+                + ", ".join(f"{c}={n}" for c, n in zip(found, counts))
+            )
+
+        # Rebuild the head for the class set, keeping the backbone.
+        in_features = self._model.classifier[1].in_features
+        n_out = len(found) if multiclass else 1
+        if self._model.classifier[1].out_features != n_out:
+            self._model.classifier[1] = nn.Linear(in_features, n_out)
+        self.classes = found if multiclass else BINARY_CLASSES
+        self._model.to(self.device)
+
+        if multiclass:
+            weights = counts.sum() / (len(found) * counts)
+            criterion = nn.CrossEntropyLoss(
+                weight=torch.tensor(weights, dtype=torch.float32).to(self.device)
+            )
+            logger.info(
+                "Training set: %s  →  class weights %s",
+                dict(zip(found, counts.tolist())),
+                np.round(weights, 3).tolist(),
+            )
+        else:
+            n_positive = int(counts[hb_idx])
+            n_negative = int(counts.sum()) - n_positive
+            pos_weight = torch.tensor(
+                [n_negative / n_positive], dtype=torch.float32
+            ).to(self.device)
+            criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+            logger.info(
+                "Training set: %d hummingbird, %d other  →  pos_weight=%.3f",
+                n_positive,
+                n_negative,
+                pos_weight.item(),
+            )
+
+        def _loss_and_hb(logits, folder_labels):
+            """Loss, predicted-hummingbird mask, true-hummingbird mask."""
+            if multiclass:
+                targets = folder_labels.to(self.device)
+                loss = criterion(logits, targets)
+                p_hb = torch.softmax(logits, dim=1)[:, hb_idx]
+                pred_cls = logits.argmax(dim=1)
+                correct = pred_cls.eq(targets)
+            else:
+                targets = folder_labels.eq(hb_idx).float().to(self.device)
+                logits = logits.squeeze(1)
+                loss = criterion(logits, targets)
+                p_hb = torch.sigmoid(logits)
+                correct = (p_hb >= 0.5).eq(targets.bool())
+            true_hb = folder_labels.to(self.device).eq(hb_idx)
+            return loss, p_hb >= 0.5, true_hb, correct
 
         train_loader = DataLoader(
             train_dataset,
@@ -206,9 +335,7 @@ class HummingbirdClassifier:
             pin_memory=False,
         )
 
-        criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
         head_freeze_epochs = min(5, epochs)
-
         if epochs <= head_freeze_epochs:
             logger.warning(
                 "epochs=%d ≤ head_freeze_epochs=%d: the backbone will remain frozen "
@@ -233,10 +360,20 @@ class HummingbirdClassifier:
         patience_counter = 0
         best_state: dict = copy.deepcopy(self._model.state_dict())
 
-        self._model.to(self.device)
+        def _save(state: dict) -> None:
+            if multiclass:
+                torch.save(
+                    {
+                        "format": CHECKPOINT_FORMAT,
+                        "classes": list(found),
+                        "state_dict": state,
+                    },
+                    save_path,
+                )
+            else:
+                torch.save(state, save_path)
 
         for epoch in range(1, epochs + 1):
-            # Switch to full fine-tuning after head_freeze_epochs
             if epoch == head_freeze_epochs + 1:
                 for param in self._model.parameters():
                     param.requires_grad = True
@@ -259,16 +396,12 @@ class HummingbirdClassifier:
             train_correct = 0
             for images, folder_labels in train_loader:
                 images = images.to(self.device)
-                targets = folder_labels.eq(hb_idx).float().to(self.device)
                 optimizer.zero_grad()
-                logits = self._model(images).squeeze(1)
-                loss = criterion(logits, targets)
+                loss, _, _, correct = _loss_and_hb(self._model(images), folder_labels)
                 loss.backward()
                 optimizer.step()
                 train_loss += loss.item() * len(images)
-                train_correct += (
-                    (torch.sigmoid(logits) >= 0.5).eq(targets.bool()).sum().item()
-                )
+                train_correct += int(correct.sum().item())
             train_loss /= len(train_dataset)
             train_acc = train_correct / len(train_dataset)
 
@@ -279,26 +412,20 @@ class HummingbirdClassifier:
             # --- validate ---
             self._model.eval()
             val_loss = 0.0
-            val_preds: list[float] = []
-            val_tgts: list[float] = []
+            n_correct = tp = fp = fn = 0
             with torch.no_grad():
                 for images, folder_labels in val_loader:
                     images = images.to(self.device)
-                    targets = folder_labels.eq(hb_idx).float().to(self.device)
-                    logits = self._model(images).squeeze(1)
-                    val_loss += criterion(logits, targets).item() * len(images)
-                    preds = (torch.sigmoid(logits) >= 0.5).float()
-                    val_preds.extend(preds.cpu().tolist())
-                    val_tgts.extend(targets.cpu().tolist())
+                    loss, pred_hb, true_hb, correct = _loss_and_hb(
+                        self._model(images), folder_labels
+                    )
+                    val_loss += loss.item() * len(images)
+                    n_correct += int(correct.sum().item())
+                    tp += int((pred_hb & true_hb).sum().item())
+                    fp += int((pred_hb & ~true_hb).sum().item())
+                    fn += int((~pred_hb & true_hb).sum().item())
             val_loss /= len(val_dataset)
-
-            # per-epoch classification metrics
-            vp = torch.tensor(val_preds)
-            vt = torch.tensor(val_tgts)
-            val_acc = vp.eq(vt).float().mean().item()
-            tp = int(((vp == 1) & (vt == 1)).sum())
-            fp = int(((vp == 1) & (vt == 0)).sum())
-            fn = int(((vp == 0) & (vt == 1)).sum())
+            val_acc = n_correct / len(val_dataset)
             val_prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
             val_rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
             val_f1 = (
@@ -347,7 +474,7 @@ class HummingbirdClassifier:
                 best_epoch = epoch
                 patience_counter = 0
                 best_state = copy.deepcopy(self._model.state_dict())
-                torch.save(best_state, save_path)
+                _save(best_state)
                 logger.info("  → New best — checkpoint saved to %s", save_path)
             else:
                 patience_counter += 1
@@ -359,7 +486,6 @@ class HummingbirdClassifier:
                     )
                     break
 
-        # Restore best weights in-memory
         self._model.load_state_dict(best_state)
         self._model.eval()
         logger.info(

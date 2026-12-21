@@ -103,3 +103,10 @@ def test_run_json_fields_documented(tmp_path):
     text = DOC.read_text()
     for key in rec["results"]:
         assert f"`{key}`" in text, key
+
+
+def test_visit_columns_documented(tmp_path):
+    _run(tmp_path)
+    visits = pd.read_csv(tmp_path / "out" / "visits.csv")
+    assert set(visits.columns) == _documented("visits.csv")
+    assert len(visits) == 1

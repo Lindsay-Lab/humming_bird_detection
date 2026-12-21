@@ -229,3 +229,117 @@ def test_build_classifier_resolves_device():
         clf = build_classifier(cfg)
     mock_resolve.assert_called_once_with("auto")
     assert clf.device == "cpu"
+
+
+# ---------------------------------------------------------------------------
+# Three-class classifier (SPECS.md V5)
+# ---------------------------------------------------------------------------
+
+import torch  # noqa: E402
+
+from humming_bird_detection.models.classifier import (  # noqa: E402
+    CHECKPOINT_FORMAT,
+    THREE_CLASSES,
+)
+
+
+def _make_three_class_dataset(base):
+    for split in ("train", "val"):
+        for i, cls in enumerate(THREE_CLASSES):
+            d = base / split / cls
+            d.mkdir(parents=True)
+            for j in range(3):
+                arr = np.full((32, 32, 3), 60 * i + 10 * j, dtype=np.uint8)
+                Image.fromarray(arr).save(d / f"{cls}_{j}.jpg")
+    return base / "train", base / "val"
+
+
+def test_three_class_training_roundtrip(tmp_path):
+    train_dir, val_dir = _make_three_class_dataset(tmp_path)
+    ckpt = tmp_path / "ckpt.pt"
+    clf = HummingbirdClassifier(model_path=None, device="cpu")
+    clf.train_model(train_dir, val_dir, epochs=1, batch_size=4, output_path=ckpt)
+    assert clf.classes == THREE_CLASSES
+    saved = torch.load(ckpt, weights_only=True)
+    assert saved["format"] == CHECKPOINT_FORMAT
+    assert tuple(saved["classes"]) == THREE_CLASSES
+
+    clf2 = HummingbirdClassifier(model_path=ckpt, device="cpu")
+    assert clf2.classes == THREE_CLASSES and not clf2.binary
+    proba = clf2.predict_proba(_random_images(2))
+    assert proba.shape == (2, 3)
+    assert np.allclose(proba.sum(axis=1), 1.0, atol=1e-5)
+    rows = clf2.classify(_random_images(2))
+    assert {r["class"] for r in rows} <= set(THREE_CLASSES) | {"other_bird"}
+    assert all(r["p_no_bird"] is not None for r in rows)
+
+
+def test_v1_binary_checkpoint_still_loads(tmp_path):
+    train_dir, val_dir = _make_tiny_dataset(tmp_path)
+    ckpt = tmp_path / "v1.pt"
+    HummingbirdClassifier(model_path=None).train_model(
+        train_dir, val_dir, epochs=1, output_path=ckpt
+    )
+    state = torch.load(ckpt, weights_only=True)
+    assert "classifier.1.weight" in state  # bare state_dict, v1 format
+    clf = HummingbirdClassifier(model_path=ckpt)
+    assert clf.binary
+    proba = clf.predict_proba(_random_images(3))
+    assert np.isnan(proba[:, 2]).all()
+    assert np.allclose(proba[:, 0] + proba[:, 1], 1.0)
+    assert all(r["p_no_bird"] is None for r in clf.classify(_random_images(1)))
+
+
+@pytest.mark.parametrize(
+    "proba,threshold,expected",
+    [
+        ([0.6, 0.3, 0.1], 0.5, "hummingbird"),
+        ([0.4, 0.5, 0.1], 0.5, "other_bird"),
+        ([0.4, 0.1, 0.5], 0.5, "no_bird"),
+        ([0.45, 0.1, 0.45], 0.4, "hummingbird"),  # threshold, not argmax
+        ([0.6, 0.3, 0.1], 0.7, "other_bird"),
+    ],
+)
+def test_classify_decision_rule(proba, threshold, expected):
+    clf = HummingbirdClassifier.__new__(HummingbirdClassifier)
+    clf.confidence_threshold = threshold
+    with patch.object(
+        HummingbirdClassifier, "predict_proba", return_value=np.array([proba])
+    ):
+        assert clf.classify([None])[0]["class"] == expected
+        assert clf.predict([None])[0][0] == (1 if expected == "hummingbird" else 0)
+
+
+def test_train_rejects_unknown_class_set(tmp_path):
+    for split in ("train", "val"):
+        for cls in ("hummingbird", "other", "no_bird"):
+            d = tmp_path / split / cls
+            d.mkdir(parents=True)
+            Image.fromarray(np.zeros((8, 8, 3), np.uint8)).save(d / "a.jpg")
+    with pytest.raises(ValueError, match="neither"):
+        HummingbirdClassifier().train_model(
+            tmp_path / "train", tmp_path / "val", epochs=1
+        )
+
+
+_V2 = __import__("pathlib").Path(__file__).resolve().parents[1] / "models"
+
+
+@pytest.mark.skipif(
+    not (_V2 / "hbd_hummingbird_classifier_v2.pt").exists(),
+    reason="three-class v2 weights not present (SPECS.md V6)",
+)
+def test_v2_weights_reject_background_patches():
+    """Regression for the v1 failure: >= 95 % of background patches are not hummingbirds."""
+    rng = np.random.default_rng(0)
+    clf = HummingbirdClassifier(model_path=_V2 / "hbd_hummingbird_classifier_v2.pt")
+    # Smooth synthetic backgrounds: lawn green, wall white, shadow dark, glass grey.
+    colours = [(40, 120, 60), (225, 225, 215), (30, 35, 30), (150, 150, 160)]
+    patches = []
+    for c in colours:
+        for _ in range(25):
+            base = np.array(c, dtype=float)[None, None, ::-1]
+            noise = rng.normal(0, 12, (224, 224, 3))
+            patches.append(np.clip(base + noise, 0, 255).astype(np.uint8))
+    p_hb = clf.predict_proba(patches)[:, 0]
+    assert (p_hb < 0.5).mean() >= 0.95

@@ -322,3 +322,327 @@ the user guide describes every step and every output column.
   model: user
   needs: ruling
   verify: manual: "Settled" records how visits are de-duplicated
+
+---
+
+# Phase 3 — hummingbird visits above 99 %
+
+Goal: every hummingbird is detected and classified correctly, with no false
+positives, on photos from cameras and dates the models never saw. Recall and
+precision ≥ 0.99 is the lower bar; 0.9999 is the aim.
+
+The unit is the hummingbird visit (user, 2026-12-15, dec-89348917). Photo-level numbers are
+reported but do not decide adoption.
+
+Done when: the updated workflow is delivered with visit recall and precision
+estimated on the Roboflow validation split (V12 ruling c), each with its 95 %
+interval; held-out numbers come from the biologist's post-hoc labels (V8b).
+Showing an error rate below 1 % at 95 % confidence takes ≥ 300 cases with 0
+errors, below 0.01 % takes ≥ 30 000 (rule of three: upper bound 3/n), per
+measure: hummingbird cases for recall, hummingbird calls for precision.
+
+## Findings (2026-12-14, `01_Amarylis` camera 01, released models)
+
+- The classifier only knows hummingbird vs bananaquit. It calls 94 % of 300
+  random background patches hummingbird (55 % with P > 0.9). Feeder glass,
+  wall edges, shadows, a cat and grackles all got P(hummingbird) 0.59–0.99.
+- In the colleague's dashboard, 8 of 24 sampled confident hummingbird calls
+  were hummingbirds (precision ≈ 0.33, 95 % CI 0.16–0.55).
+- Detector false positives on non-birds scored 0.26–0.52 except one blurred
+  shape (0.78); real birds scored ≈ 0.9.
+- Training crops are stretched to a square
+  (`scripts/prepare_training_data.py:132`); inference crops are letterboxed
+  (`preprocessing.py`). The change flips 5 of 81 local labels, all uncertain.
+- Camera 01 WSCT0001–1000 of card `02Feb2024` are Roboflow training frames
+  (labels match 0277, 0845, 0853, 0972); they cannot be test data.
+- EXIF `DateTimeOriginal` agrees with the OCR minute on 163/163 test photos
+  and adds seconds. EXIF `Flash` = 1 on 84 of 6531 camera-01 photos, all at
+  06 h and 21 h (night/dawn). Median gap between photos of one card: 2 s;
+  75 % of gaps ≤ 30 s, 85 % ≤ 60 s.
+- The detector threshold below 0.25 had no effect: Ultralytics applies its
+  default `conf=0.25` unless `conf` is passed, and `_detect_direct` did not
+  pass it (measured on 01_WSCT7252: boxes at 0.027 and 0.062 appear only with
+  `conf=0.01`). So the F10 sweep below 0.25 scored 0.25 every time, and the
+  shipped 0.2 acted as 0.25. Fixed 2026-12-15: the threshold is passed, and
+  `pipeline.yaml` says 0.25 to keep v1 results.
+- Background filter on 81 local camera-01 boxes (V3 defaults, 2026-12-15):
+  it removes the wall edge (7252_1) and a dark strip (1911), changed fraction
+  0.0. Feeder glass (0.35) and shadow blobs (0.20–0.38) stay: the feeder
+  swings and its liquid level changes. The lowest real bird was a grackle on
+  the lawn at 0.093, so the 0.05 threshold dropped no bird. The filter stays
+  off by default; it is not the main lever.
+- Mining no_bird boxes on the detectors' own training frames finds almost
+  nothing at full-frame scale (15 boxes on 946 camera-01 frames). On a 3 × 2
+  tile grid it finds 0.6 per frame (80-frame sample), and they are the
+  structured false positives: feeder perches, feeder base, glass, wall edges,
+  a shadow. `prepare_classifier_data.py` mines on tiles by default.
+- CPU pilot of the three-class design (2026-12-15,
+  `reports/pilot_three_class/`, local only): v1 crops plus no_bird mined on
+  camera-01 frames 1–1000, 8 epochs. On 78 later camera-01 boxes (user labels
+  where the reviewed box is clear, else agent labels): hummingbird calls 22 →
+  6, correct 4 → 4, no_bird boxes called hummingbird 11/11 → 1/11, background
+  patches called hummingbird 0.96 → 0.00. Only 5 true hummingbirds, and the
+  negatives come from the same camera, so this supports the design but
+  measures nothing to 99 %.
+- Pilot on the full local camera-01 set (6531 photos, 2026-12-15; v1
+  detectors at 0.25, boxes rescored with stretched crops): v1 makes 99
+  hummingbird box calls and 64 hummingbird visits, the pilot 45 calls and 30
+  visits; 69 boxes become no_bird. By the agent's visual check, about 43 of
+  the 45 pilot calls are hummingbirds. Most of the calls v1 alone made are
+  grackles on the lawn, feeder glass, wall edges and shadows. The pilot loses
+  at least two hummingbird visits whose only frames show a wing at the frame
+  edge (WSCT0327, WSCT4573; P(no_bird) 0.99). A second pilot with partial
+  views of the labelled crops did not fix them. Partial birds need boxes in
+  the labels; the labelling guide now asks for them, and V6b/V13 must count
+  such misses.
+- Part `-004` of the camera-01 download lies in
+  `data/raw/roboflow_v4_labels/` instead of `data/raw/`.
+
+## Settled (2026-12-14)
+
+- The user's review labels are per box (dashboard thumbnail), not per photo
+  (dec-08003466).
+- Classifier: three classes — `hummingbird`, `other_bird`, `no_bird` (option A).
+- Target: > 99 % of hummingbird visits detected and classified correctly.
+- The colleague's run directory is not accessible; reruns happen on
+  `data/raw/01_Amarylis_*`.
+- Training labels: Roboflow version 4, 9423 images, 3155 bananaquit and 1462
+  hummingbird boxes; v4 is the newest version (dec-80905664).
+- Targets (V0a): recall and precision ≥ 0.99 as the lower bar, 0.9999 the aim.
+  Precision matters as much as recall: no false positives (dec-31837840).
+- Visit rule (V0b): gap-based, default `max_gap_seconds: 60`, final value set
+  from the gap histogram after V1. A fallback rule applies when a batch lacks
+  EXIF capture times (dec-26350224).
+- Test labels (V0c): the biologist labels new data post hoc, after delivery of
+  the updated workflow (dec-52599481). Pre-delivery numbers come from V12.
+- Unit of the target: the hummingbird visit, not the photo (user, 2026-12-15).
+- Pre-delivery evaluation (V12, option c): Roboflow validation split only, at
+  visit level (visits there are formed by the fallback rule on OCR minutes and
+  file counters). It shares cameras with training, so it is not held out; every
+  held-out number waits for V8b.
+
+## Open
+
+- [x] **V0 · Rule on visit precision, visit rule default and test-set labels**
+  — (a) the visit-precision floor (a recall target alone is met by calling
+  every box a hummingbird); (b) the default visit rule from V2 (gap-based with
+  `max_gap_seconds`, or the current window anchored on a burst's first photo)
+  and its default seconds; (c) who labels the V8 test set and from which
+  cameras and dates; (d) which Roboflow version: the user's counts (3147
+  bananaquit, 1470 hummingbird) differ from the v4 inspection (3155 / 1462
+  boxes).
+  *Exit:* the four rulings are recorded under "Settled".
+  touches: SPECS.md
+  depends: —
+  model: user
+  needs: ruling
+  verify: manual: "Settled" names the precision floor, the visit rule default, the test-set source and labeller, and the Roboflow version
+
+- [x] **V1 · EXIF timestamps and light regime** — `metadata.py` reads EXIF
+  `DateTimeOriginal` (seconds) and falls back to OCR; `photos.csv` gains
+  `datetime` with seconds, `time_source` (exif | ocr) and `light`
+  (day | night). `light` is night when EXIF `Flash` fired, else when the mean
+  HSV saturation of a downscaled frame is below `metadata.night_saturation`
+  (infrared frames are grey). Both rules are configurable.
+  *Exit:* tests cover EXIF present, EXIF missing (OCR fallback), flash night,
+  and saturation night on synthetic JPEGs; the docs column test passes.
+  touches: humming_bird_detection/data/metadata.py, humming_bird_detection/workflow/pipeline.py, data/interim/pipeline.yaml, docs/reference/outputs.md, tests/test_metadata.py, tests/test_docs_columns.py
+  depends: —
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_metadata.py tests/test_docs_columns.py -q
+
+- [x] **V2 · Configurable visit rule and visit table** — a `visits` config
+  section replaces `deduplication`: `rule` (gap | window), `max_gap_seconds`,
+  `max_duration_seconds`, `split_by_hummingbird`, and the visit-level call
+  `hummingbird_rule` (any | majority | mean_p) with `min_photos`. Photos of one
+  camera form a visit by the rule; the run writes `visits.csv` (camera, start,
+  end, photos, P(hummingbird) summary, call). The old `deduplication` keys
+  still load and map to `rule: window`. Fallback for photos without an EXIF
+  capture time (`time_source: ocr`, minute resolution): `fallback_rule`
+  (default `window`, 60 s: one visit per camera-minute), photos in a minute
+  ordered by file counter; `visits.csv` records which rule formed each visit.
+  *Exit:* tests cover both rules, the duration cap, the split by hummingbird,
+  each visit call rule, the legacy keys, and a batch mixing EXIF and OCR times.
+  touches: humming_bird_detection/workflow/postprocessing.py, humming_bird_detection/workflow/visits.py, humming_bird_detection/workflow/pipeline.py, humming_bird_detection/config.py, data/interim/pipeline.yaml, docs/reference/outputs.md, docs/reference/config.md, tests/test_visits.py, tests/test_postprocessing.py, tests/test_docs_columns.py
+  depends: V0, V1
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_visits.py tests/test_postprocessing.py tests/test_docs_columns.py -q
+
+- [x] **V3 · Optional background filter, day/night aware** — config
+  `background_filter.enabled` (default false). For each photo, the background
+  is the per-pixel median of the `k` nearest photos in time of the same camera
+  and the same `light` regime within `max_span_seconds`, decoded at reduced
+  size (JPEG draft mode). A box is dropped when its fraction of changed pixels
+  is below `min_changed_fraction`. With fewer than `min_neighbours` matching
+  photos the filter keeps the box (fail open) and marks `bg_status`.
+  `detections.csv` gains `bg_changed_fraction` and `bg_status`.
+  *Exit:* tests on synthetic sequences show a static object dropped, a moved
+  object kept, night frames never compared with day frames, and fail-open
+  with too few neighbours.
+  touches: humming_bird_detection/workflow/background.py, humming_bird_detection/workflow/pipeline.py, data/interim/pipeline.yaml, docs/reference/config.md, docs/reference/outputs.md, tests/test_background.py, tests/test_docs_columns.py
+  depends: V1
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_background.py tests/test_docs_columns.py -q
+
+- [x] **V4 · Three-class classifier training data** — `prepare_training_data.py`
+  crops with the package's `crop_and_resize` (letterbox, same as inference).
+  Classes: `hummingbird`; `other_bird` (bananaquit plus any extra species
+  folder); `no_bird`, mined by running the detector at confidence 0.05 on
+  Roboflow blank frames and on bird frames (boxes with IoU < 0.1 to every
+  labelled box), plus random patches. Split by motion event with the grouping
+  of `prepare_detection_data.py`, so no event spans two splits. Writes a
+  manifest with per-class counts.
+  *Exit:* tests on a fixture export show letterboxed crops, the three class
+  folders, mined negatives that overlap no labelled box, and no group in two
+  splits.
+  Implemented as a new script, `scripts/prepare_classifier_data.py`;
+  `prepare_training_data.py` keeps the old two-class path.
+  touches: scripts/prepare_classifier_data.py, scripts/prepare_classifier_data.slurm, tests/test_prepare_classifier_data.py
+  depends: —
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_prepare_classifier_data.py -q
+
+- [x] **V5 · Three-class classifier in the package** — softmax head with
+  class-weighted cross-entropy; `predict` returns the class and the three
+  probabilities. `detections.csv` gains `p_hummingbird`, `p_other_bird`,
+  `p_no_bird`, `class`; `no_bird` boxes stay in `detections.csv` but leave the
+  bird counts. Binary v1 checkpoints still load. Registry entries for v2.
+  A regression test asserts P(hummingbird) < 0.5 on ≥ 95 % of random patches
+  of a fixture background (runs when v2 weights are present).
+  *Exit:* tests cover 3-class training on a tiny fixture, v1 loading, the new
+  columns and counts; the docs column test passes.
+  Done 2026-12-15 except the registry entries: they need the V6 weights' URL
+  and SHA-256, so they move to V11. `scripts/train_classifier_v2.slurm` trains
+  the three seeds.
+  touches: humming_bird_detection/models/classifier.py, humming_bird_detection/workflow/pipeline.py, humming_bird_detection/workflow/dashboard.py, humming_bird_detection/models/registry.json, scripts/train_classifier.py, docs/reference/outputs.md, tests/test_classifier.py, tests/test_pipeline_outputs.py, tests/test_docs_columns.py
+  depends: V4
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_classifier.py tests/test_pipeline_outputs.py tests/test_docs_columns.py -q
+
+- [ ] **V6 · Train the three-class classifier on the cluster** — build the V4
+  data and train 3 seeds.
+  *Exit:* three weight files with metadata in `models/`.
+  touches: models/**
+  depends: V4, V5
+  model: user
+  needs: work
+  verify: manual: models/ holds 3 three-class classifier weight files, each with its metadata JSON
+
+- [x] **V7 · Foundation-model benchmark** — BioCLIP and DINOv2 image
+  features with a linear 3-class head, trained and validated on the V4 crops
+  and split; script plus SLURM job.
+  *Exit:* a 1-epoch smoke run on a fixture writes a head and metrics.
+  Run on the cluster with `scripts/train_probe.slurm` after V4's data exists;
+  the probe compares against the V6 classifier by its `metrics.json`
+  (validation crops). Pipeline integration of a probe only if it wins (V11).
+  touches: scripts/train_probe.py, scripts/train_probe.slurm, tests/test_train_probe.py
+  depends: V4
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_train_probe.py -q -m integration
+
+- [x] **V8 · Pre-label export and leakage check** — `scripts/export_prelabels.py`
+  exports pipeline boxes of chosen cameras and dates as Roboflow-importable
+  YOLO labels (3 classes) and checks by perceptual hash that no frame
+  duplicates a Roboflow training frame. The biologist uses it in V8b.
+  *Exit:* tests cover the export format and the duplicate check.
+  touches: scripts/export_prelabels.py, tests/test_export_prelabels.py, docs/how-to/label-new-data.md
+  depends: V2
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_export_prelabels.py -q
+
+- [ ] **V8b · Biologist labels new data (post-delivery)** — the biologist
+  corrects the V8 pre-labels in Roboflow: a test pool and, from other dates,
+  a hard-negative pool for a later V9 round.
+  *Exit:* labelled exports with the case counts reported against the rule of
+  three.
+  touches: data/interim/visit_test_labels/**
+  depends: V8
+  model: user
+  needs: work
+  verify: manual: data/interim/visit_test_labels holds the corrected labels, no frame shared with training, case counts reported
+
+- [ ] **V9 · Retrain the detector with hard negatives** —
+  `prepare_detection_data.py` accepts extra labelled exports (V12 frames
+  assigned to training, later the V8b hard-negative pool: new cameras, frames
+  with false positives), keeps their blanks at a configurable
+  share, and keeps the motion-event split. SLURM job for yolo11m × 3 seeds.
+  *Exit:* tests show extra exports merged, their blanks at the set share, and
+  no test frame in any split; the user's cluster run writes 3 weight files.
+  Code done 2026-12-15 (`--extra-export`, `--keep-extra-blanks`,
+  `--exclude-stems`; SLURM env `EXTRA`, `EXCLUDE`, `OUT`, `DATA`). Open: the
+  labelled new-camera frames (V8b) and the cluster run.
+  touches: scripts/prepare_detection_data.py, scripts/train_detector.slurm, tests/test_prepare_detection_data.py, models/YOLO/**
+  depends: V8, V12
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_prepare_detection_data.py -q
+
+- [x] **V12 · Rule on pre-delivery evaluation labels** — the done-criterion
+  needs held-out labels before delivery; V8b comes after it. Options: (a) the
+  user labels camera-01 card `15Feb2024` (526 photos) plus WSCT > 1000 of
+  `02Feb2024` from V8 pre-labels; (b) the agent pre-labels from contact sheets
+  and the user checks only disagreements; (c) report only Roboflow validation
+  metrics (same cameras, leaky in time) and defer every held-out number to V8b.
+  *Exit:* the ruling is recorded under "Settled".
+  touches: SPECS.md
+  depends: —
+  model: user
+  needs: ruling
+  verify: manual: "Settled" names the pre-delivery evaluation labels
+
+- [x] **V10 · Visit-level evaluation** — `evaluate_detector.py score` reads
+  box labels and reports box metrics per class, photo metrics, and visit
+  recall and precision with Wilson 95 % intervals and the rule-of-three bound;
+  per camera and per light regime; with and without the background filter;
+  over a sweep of detection and class thresholds, including a threshold per
+  camera.
+  Label sources: a box-label CSV (V8b) and a Roboflow YOLO export (the V12
+  validation split, via the detection manifest).
+  *Exit:* tests on a synthetic label set check each metric and interval
+  against hand-computed values, for both label sources.
+  Implemented as `scripts/evaluate_visits.py` (stage + score) and
+  `scripts/evaluate_visits.slurm`; `evaluate_detector.py` keeps the F9 caches.
+  The background filter is compared by scoring two runs (filter on, off).
+  touches: scripts/evaluate_visits.py, scripts/evaluate_visits.slurm, tests/test_evaluate_visits.py
+  depends: V2, V3, V5
+  model: claude-sonnet-5-5
+  verify: conda run -n humming_bird_detection pytest tests/test_evaluate_visits.py -q
+
+- [ ] **V6b · Run the visit evaluation on the cluster** — after V6 (and V7),
+  run `scripts/evaluate_visits.slurm` with `TAG=v1`
+  (`CLASSIFIER=hbd_hummingbird_classifier_v1.pt`) and `TAG=v2`
+  (`CLASSIFIER=hbd_hummingbird_classifier_v2.pt`); copy `reports/visit_eval_*`
+  back. The v1 numbers are optimistic: its random crop split put validation
+  frames into its training.
+  *Exit:* `reports/visit_eval_v1/` and `reports/visit_eval_v2/` exist locally.
+  touches: reports/visit_eval_*/**
+  depends: V6, V10
+  model: user
+  needs: work
+  verify: manual: reports/visit_eval_v1/visit_eval.json and reports/visit_eval_v2/visit_eval.json exist
+
+- [ ] **V11 · Choose, adopt and report (delivery)** — from the V6b reports
+  and the V7 probe metrics, adopt the classifier, detection and hummingbird
+  thresholds and `visits.min_photos` that maximise visit precision at visit
+  recall ≥ 0.99 on the Roboflow validation split; add the v2 classifier to the
+  registry (URL, SHA-256); update `pipeline.yaml`, the model card and the
+  evaluation report. States plainly that these numbers share cameras with
+  training and that held-out numbers wait for V8b.
+  *Exit:* the report names the adopted models, thresholds, visit rule and
+  filter setting, with visit recall and precision and their intervals.
+  touches: data/interim/pipeline.yaml, humming_bird_detection/models/registry.json, docs/reference/model-card.md, docs/reference/detector-evaluation.md
+  depends: V6b, V7, V12
+  model: claude-sonnet-5-5
+  review: yes
+  verify: manual: docs/reference/detector-evaluation.md reports visit recall and precision with 95 % intervals on the Roboflow validation split for the adopted configuration
+
+- [ ] **V13 · After delivery: held-out evaluation and detector retraining** —
+  score the delivered workflow on the biologist's V8b labels (V10); add the
+  labelled hard negatives to the detector data and retrain (V9); readopt if
+  the held-out numbers improve.
+  *Exit:* the evaluation report holds held-out visit recall and precision
+  with 95 % intervals.
+  touches: docs/reference/detector-evaluation.md, data/interim/pipeline.yaml
+  depends: V8b, V9, V11
+  model: claude-sonnet-5-5
+  review: yes
+  verify: manual: docs/reference/detector-evaluation.md reports held-out visit recall and precision with 95 % intervals

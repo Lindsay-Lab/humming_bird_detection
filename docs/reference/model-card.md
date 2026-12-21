@@ -83,6 +83,20 @@ hummingbird photos.
 
 ## Known limitations
 
+- **The v1 classifier has no "no bird" class** (found 2026-12-14 on camera 1,
+  `01_Amarylis`, January 2024). It learned hummingbird versus bananaquit only,
+  so it calls almost anything that is not a bananaquit a hummingbird: 94 % of
+  300 random background patches, feeder glass, wall edges, shadows, a cat and
+  grackles, often with P(hummingbird) above 0.9. Of 24 sampled confident
+  hummingbird calls on that camera, 8 were hummingbirds (precision ≈ 0.33,
+  95 % interval 0.16–0.55). The test-set precision below (0.96) came from
+  cameras where hummingbirds were common and few non-birds were detected.
+  Release v2 adds the classes `other_bird` and `no_bird`
+  ([train the v2 models](../how-to/train-v2-models.md)).
+- **The detection threshold below 0.25 had no effect** up to v1: YOLO
+  applied its own floor of 0.25. The configuration now says 0.25, which
+  reproduces the v1 results.
+
 - **Hovering, motion-blurred hummingbirds** close below the feeder are the
   main source of misses (all 6 test photos the default ensemble missed are
   such frames from camera 5).

@@ -11,7 +11,13 @@ from pathlib import Path
 import cv2
 import pandas as pd
 
-from humming_bird_detection.data.metadata import parse_metadata, extract_margin
+from humming_bird_detection.data.metadata import (
+    capture_time,
+    extract_margin,
+    light_regime,
+    parse_metadata,
+    read_exif,
+)
 from humming_bird_detection.data.preprocessing import crop_and_resize
 from humming_bird_detection.models.classifier import HummingbirdClassifier
 from humming_bird_detection.models.detector import BirdDetector
@@ -19,6 +25,12 @@ from humming_bird_detection.workflow.postprocessing import (
     apply_postprocessors,
     build_postprocessors,
 )
+from humming_bird_detection.workflow.background import (
+    STATUS_OFF,
+    BackgroundConfig,
+    BackgroundFilter,
+)
+from humming_bird_detection.workflow.visits import assign_visits, visit_config
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +39,7 @@ logger = logging.getLogger(__name__)
 # resumed deterministically.
 _RECORD_FIELDS = [
     "filename",
+    "datetime",
     "date",
     "time",
     "temperature",
@@ -38,7 +51,13 @@ _RECORD_FIELDS = [
     "bbox_y2",
     "detection_confidence",
     "classification_confidence",
+    "class",
+    "p_hummingbird",
+    "p_other_bird",
+    "p_no_bird",
     "is_hummingbird",
+    "bg_changed_fraction",
+    "bg_status",
     "ocr_repairs",
 ]
 
@@ -79,6 +98,9 @@ def _iter_progress(iterable, total: int, desc: str):
 # included).  Counts and flags are joined in after post-processing.
 _PHOTO_FIELDS = [
     "filename",
+    "datetime",
+    "time_source",
+    "light",
     "date",
     "time",
     "temperature",
@@ -86,6 +108,8 @@ _PHOTO_FIELDS = [
     "status",
     "detector_pass",
     "num_detections",
+    "num_no_bird",
+    "num_background_dropped",
     "image_width",
     "image_height",
     "seconds",
@@ -112,6 +136,7 @@ def process_photo(
     classifier: HummingbirdClassifier,
     cfg: dict,
     name: str | None = None,
+    bg_filter: BackgroundFilter | None = None,
 ) -> tuple[dict, list[dict]]:
     """Process one photo; return (photo record, bird records).
 
@@ -147,10 +172,32 @@ def process_photo(
     detector_pass = getattr(detector, "last_pass", None)
     if not isinstance(detector_pass, str):  # mocks and older detectors
         detector_pass = None
+    bg_info = [{"bg_changed_fraction": None, "bg_status": STATUS_OFF}] * len(
+        detections
+    )
+    n_bg_dropped = 0
+    if bg_filter is not None and detections:
+        detections, bg_info, n_bg_dropped = bg_filter.decide(image_path, detections)
 
     metadata = None
     if detections or ocr_all:
         metadata = parse_metadata(image_path.name, margin)
+
+    meta_cfg = cfg.get("metadata", {})
+    exif = read_exif(image_path)
+    when, time_source = capture_time(
+        exif.datetime,
+        getattr(metadata, "date", None),
+        getattr(metadata, "time", None),
+        prefer=meta_cfg.get("time_source", "exif"),
+    )
+    iso_when = when.strftime("%Y-%m-%dT%H:%M:%S") if when is not None else None
+    light = light_regime(
+        inference_image,
+        exif.flash_fired,
+        night_saturation=float(meta_cfg.get("night_saturation", 0.05)),
+        night_brightness=float(meta_cfg.get("night_brightness", 0.15)),
+    )
 
     records = []
     if detections:
@@ -163,12 +210,13 @@ def process_photo(
             )
             for d in detections
         ]
-        predictions = classifier.predict(crops)
-        for i, (det, (label, conf)) in enumerate(zip(detections, predictions)):
+        predictions = _classify(classifier, crops)
+        for i, (det, pred, bg) in enumerate(zip(detections, predictions, bg_info)):
             x1, y1, x2, y2 = det.bbox
             records.append(
                 {
                     "filename": name,
+                    "datetime": iso_when,
                     "date": metadata.date,
                     "time": metadata.time,
                     "temperature": metadata.temperature,
@@ -179,8 +227,14 @@ def process_photo(
                     "bbox_x2": x2,
                     "bbox_y2": y2,
                     "detection_confidence": det.confidence,
-                    "classification_confidence": conf,
-                    "is_hummingbird": bool(label),
+                    "classification_confidence": pred["p_hummingbird"],
+                    "class": pred["class"],
+                    "p_hummingbird": pred["p_hummingbird"],
+                    "p_other_bird": pred["p_other_bird"],
+                    "p_no_bird": pred["p_no_bird"],
+                    "is_hummingbird": pred["class"] == "hummingbird",
+                    "bg_changed_fraction": bg["bg_changed_fraction"],
+                    "bg_status": bg["bg_status"],
                     "ocr_repairs": metadata.ocr_repairs,
                 }
             )
@@ -193,6 +247,9 @@ def process_photo(
         status = STATUS_OK
     photo = _photo_record(
         name,
+        datetime=iso_when,
+        time_source=time_source,
+        light=light,
         date=getattr(metadata, "date", None),
         time=getattr(metadata, "time", None),
         temperature=getattr(metadata, "temperature", None),
@@ -201,11 +258,32 @@ def process_photo(
         status=status,
         detector_pass=detector_pass,
         num_detections=len(detections),
+        num_background_dropped=n_bg_dropped,
         image_width=w,
         image_height=h,
         seconds=round(time.perf_counter() - t0, 3),
     )
     return photo, records
+
+
+def _classify(classifier, crops: list) -> list[dict]:
+    """Class and probabilities per crop.
+
+    A :class:`HummingbirdClassifier` gives all three probabilities; any other
+    object with the v1 ``predict`` interface (label, P(hummingbird)) is mapped
+    to the same fields, with ``p_no_bird`` empty.
+    """
+    if isinstance(classifier, HummingbirdClassifier):
+        return classifier.classify(crops)
+    return [
+        {
+            "class": "hummingbird" if label else "other_bird",
+            "p_hummingbird": float(p),
+            "p_other_bird": 1.0 - float(p),
+            "p_no_bird": None,
+        }
+        for label, p in classifier.predict(crops)
+    ]
 
 
 def process_image(
@@ -322,6 +400,18 @@ def process_directory(
     jpg_files = _list_input_images(input_dir, recursive=recursive)
     total_images = len(jpg_files)
 
+    bc = BackgroundConfig.from_cfg(cfg)
+    bg_filter = None
+    if bc.enabled:
+        meta_cfg = cfg.get("metadata", {})
+        bg_filter = BackgroundFilter(
+            jpg_files,
+            bc,
+            margin_px=cfg["image"]["margin_px"],
+            night_saturation=float(meta_cfg.get("night_saturation", 0.05)),
+            night_brightness=float(meta_cfg.get("night_brightness", 0.15)),
+        )
+
     # --- Resume: reload records from a prior partial run ---
     prior_records: list[dict] = []
     prior_photos: list[dict] = []
@@ -397,7 +487,7 @@ def process_directory(
             name = _photo_id(img_path, input_dir)
             try:
                 photo, img_records = process_photo(
-                    img_path, detector, classifier, cfg, name=name
+                    img_path, detector, classifier, cfg, name=name, bg_filter=bg_filter
                 )
             except RuntimeError as e:
                 if "out of memory" in str(e).lower():
@@ -429,6 +519,24 @@ def process_directory(
 
     df = pd.DataFrame(records, columns=_RECORD_FIELDS if not records else None)
     df = apply_postprocessors(df, build_postprocessors(cfg))
+    # --- Photo-level table and visits (V2), before the bird table is written,
+    # so visit ids and duplicate flags reach both tables ---
+    photos_df = build_photo_table(photos, df)
+    vc = visit_config(cfg)
+    visits_path = None
+    if vc is not None:
+        photos_df, visits_df = assign_visits(photos_df, df, vc)
+        flags = photos_df.set_index(photos_df["filename"].astype(str))
+        if not df.empty:
+            key = df["filename"].astype(str)
+            df["visit_id"] = key.map(flags["visit_id"])
+            df["is_duplicate"] = key.map(flags["is_duplicate"]).astype(bool)
+        else:
+            df["visit_id"] = pd.Series(dtype=object)
+            df["is_duplicate"] = pd.Series(dtype=bool)
+        visits_path = _visits_path(photos_csv)
+        visits_df.to_csv(visits_path, index=False)
+        df.attrs["visits_csv"] = str(visits_path)
     df.attrs["total_images"] = total_images
     df.attrs["blank_images"] = blank_count
 
@@ -442,7 +550,6 @@ def process_directory(
     )
 
     # --- Photo-level CSV: every photo, with bird counts and flags joined in ---
-    photos_df = build_photo_table(photos, df)
     photos_df.to_csv(photos_csv, index=False)
     df.attrs["photos_csv"] = str(photos_csv)
     logger.info("Photo table written to %s (%d photos)", photos_csv, len(photos_df))
@@ -457,6 +564,16 @@ def process_directory(
     return df
 
 
+def _visits_path(photos_csv: Path) -> Path:
+    """visits.csv next to photos.csv (``x_per_photo.csv`` -> ``x_visits.csv``)."""
+    name = photos_csv.name
+    if name == "photos.csv":
+        return photos_csv.with_name("visits.csv")
+    if "_per_photo" in name:
+        return photos_csv.with_name(name.replace("_per_photo", "_visits"))
+    return photos_csv.with_name(photos_csv.stem + "_visits.csv")
+
+
 def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
     """Join photo records with per-photo bird counts; blank photos get zeros."""
     from humming_bird_detection.workflow.postprocessing import (
@@ -466,7 +583,7 @@ def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
     base = pd.DataFrame(photos, columns=_PHOTO_FIELDS)
     base["filename"] = base["filename"].astype(str)
     agg = aggregate_to_photos(birds)
-    meta_cols = ["date", "time", "temperature", "camera", "ocr_repairs"]
+    meta_cols = ["datetime", "date", "time", "temperature", "camera", "ocr_repairs"]
     agg = agg.drop(columns=[c for c in meta_cols if c in agg.columns])
     if not agg.empty:
         agg["filename"] = agg["filename"].astype(str)
@@ -475,15 +592,34 @@ def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
         if col not in out.columns:
             out[col] = 0
         out[col] = out[col].fillna(0).astype(int)
+    if "class" in birds.columns and not birds.empty:
+        nb = (
+            birds.assign(_nb=birds["class"].eq("no_bird"))
+            .groupby(birds["filename"].astype(str))["_nb"]
+            .sum()
+        )
+        out["num_no_bird"] = out["filename"].map(nb).fillna(0).astype(int)
+    else:
+        out["num_no_bird"] = 0
     out["has_bird"] = out["num_total_birds"] > 0
     out["has_hummingbird"] = out["num_hummingbirds"] > 0
     for col in ("is_duplicate", "is_suspected_duplicate"):
         if col in out.columns:
             out[col] = out[col].astype("boolean").fillna(False).astype(bool)
-    out["datetime"] = _iso_datetime(out["date"], out["time"])
+    # Photos written before V1 (resumed runs) carry no datetime: derive it
+    # from the OCR strip, which has minute precision.
+    missing = out["datetime"].isna()
+    if missing.any():
+        out.loc[missing, "datetime"] = _iso_datetime(
+            out.loc[missing, "date"], out.loc[missing, "time"]
+        )
+        has = missing & out["datetime"].notna()
+        out.loc[has & out["time_source"].isna(), "time_source"] = "ocr"
     order = [
         "filename",
         "datetime",
+        "time_source",
+        "light",
         "date",
         "time",
         "temperature",
@@ -502,7 +638,7 @@ def build_photo_table(photos: list[dict], birds: pd.DataFrame) -> pd.DataFrame:
 
 
 def _iso_datetime(date: pd.Series, time_: pd.Series) -> pd.Series:
-    """'07 APR 2025' + '06:32 AM' -> '2025-04-07T06:32'; missing parts -> empty."""
+    """'07 APR 2025' + '06:32 AM' -> '2025-04-07T06:32:00'; missing parts -> empty."""
     joined = date.astype("string") + " " + time_.astype("string")
     parsed = pd.to_datetime(joined, format="%d %b %Y %I:%M %p", errors="coerce")
-    return parsed.dt.strftime("%Y-%m-%dT%H:%M")
+    return parsed.dt.strftime("%Y-%m-%dT%H:%M:%S")
