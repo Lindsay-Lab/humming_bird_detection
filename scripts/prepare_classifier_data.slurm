@@ -13,7 +13,7 @@
 # Builds the three-class classifier dataset (SPECS.md V4) from the unzipped
 # Roboflow v4 export: letterboxed crops of the labelled boxes (hummingbird,
 # other_bird) and no_bird negatives mined with the three released yolo11m
-# detectors at confidence 0.05 plus random patches.  Same motion-event split
+# detectors at confidence 0.05 (full frame and 3x2 tiles) plus random patches.  Same motion-event split
 # (seed 0, val 0.2) as the detector data.  Output: data/processed/classifier_v2/
 #
 #   sbatch scripts/prepare_classifier_data.slurm
@@ -21,8 +21,15 @@
 # Afterwards check data/processed/classifier_v2/review_candidates.csv: confident
 # detections without a label, i.e. probably birds the labellers missed.
 
+ROOT=/scratch/rg5022/Humming_Bird_Detection
+cd $ROOT
+# Released detector files, or the training-run files with the same weights.
+source scripts/slurm_models.sh
+DETECTORS=$(hbd_detectors yolo11m 3) || exit 1
+echo "Mining detectors: $DETECTORS"
+
 module purge
-mkdir -p /scratch/rg5022/Humming_Bird_Detection/logs
+mkdir -p $ROOT/logs
 
 singularity exec --nv \
     --overlay /scratch/rg5022/images/rva.ext3:ro \
@@ -35,9 +42,7 @@ cd /scratch/rg5022/Humming_Bird_Detection
 python scripts/prepare_classifier_data.py \
     --export      data/raw/roboflow_v4 \
     --test-labels data/interim/test_data_labels.csv \
-    --detector    models/YOLO/hbd_bird_detector_v1_yolo11m_s0.pt \
-                  models/YOLO/hbd_bird_detector_v1_yolo11m_s1.pt \
-                  models/YOLO/hbd_bird_detector_v1_yolo11m_s2.pt \
+    --detector    $DETECTORS \
     --device      cuda \
     --out         data/processed/classifier_v2 \
     --seed        0 \

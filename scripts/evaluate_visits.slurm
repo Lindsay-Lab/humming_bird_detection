@@ -20,8 +20,10 @@
 # 3. score: visit/photo recall and precision with 95 % intervals, per camera and
 #    day/night, over the threshold grid -> reports/visit_eval_<TAG>/
 #
-# CLASSIFIER: a file in models/ (default: the configured one).  DETECTOR_ARCH and
-# NUM_SEEDS select the detector ensemble (default: as configured).
+# CLASSIFIER: a file in models/ (default: the v1 classifier, released file or its
+# training run).  DETECTOR_ARCH (default yolo11m) and NUM_SEEDS (default 3) pick
+# the detector ensemble; scripts/slurm_models.sh finds the released files or the
+# training-run files with the same weights.
 # The validation frames trained neither model only for the classifier v2 and the
 # released detectors, which used the same split (seed 0); they share cameras with
 # training, so this is not a held-out estimate.
@@ -30,6 +32,18 @@ set -eo pipefail
 TAG=${TAG:-default}
 ROOT=/scratch/rg5022/Humming_Bird_Detection
 EVAL=data/processed/eval_v12
+cd $ROOT
+source scripts/slurm_models.sh
+DETECTORS=$(hbd_detectors "${DETECTOR_ARCH:-yolo11m}" "${NUM_SEEDS:-3}") || exit 1
+if [ -n "${CLASSIFIER:-}" ]; then
+    CLS_PATH=models/$CLASSIFIER
+    [ -f "$CLS_PATH" ] || { echo "classifier $CLS_PATH not found" >&2; exit 1; }
+else
+    CLS_PATH=$(hbd_classifier_v1) || exit 1
+fi
+echo "Detectors: $DETECTORS"
+echo "Classifier: $CLS_PATH"
+
 module purge
 mkdir -p $ROOT/logs
 
@@ -51,10 +65,12 @@ python scripts/evaluate_visits.py stage \\
 python - <<PY
 from ruamel.yaml import YAML
 y = YAML(); cfg = y.load(open("data/interim/pipeline.yaml"))
+import os
 cfg["detector"]["confidence_threshold"] = 0.05
-if "${CLASSIFIER:-}": cfg["classifier"]["model"] = "${CLASSIFIER:-}"
-if "${DETECTOR_ARCH:-}": cfg["detector"]["architecture"] = "${DETECTOR_ARCH:-}"
-if "${NUM_SEEDS:-}": cfg["detector"]["num_seeds"] = int("${NUM_SEEDS:-1}")
+# Absolute paths: detector.model names files in models/YOLO, classifier.model in models/.
+cfg["detector"]["model"] = [os.path.abspath(p) for p in "$DETECTORS".split()]
+cfg["detector"]["bird_class_id"] = 0
+cfg["classifier"]["model"] = os.path.abspath("$CLS_PATH")
 y.dump(cfg, open("$EVAL/pipeline_$TAG.yaml", "w"))
 PY
 

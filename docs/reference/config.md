@@ -15,7 +15,7 @@ All settings live in `data/interim/pipeline.yaml`. Values marked **TUNABLE** are
 |-----|------|---------|-------------|
 | `architecture` | str | `"yolo11m"` | **TUNABLE.** Released fine-tuned detector: `yolo11m` or `yolo11x`. Equally accurate on the test set; `yolo11x` takes twice the detection time. Ignored when `model` is set. |
 | `num_seeds` | int | `3` | **TUNABLE.** Number of seed models of `architecture` run on each photo (1–3, seeds 0, 1, 2 in order). Their boxes are merged by non-maximum suppression at `nms_iou_threshold`. More seeds find more birds and add a few false detections; see [the evaluation](detector-evaluation.md#choosing-the-architecture-and-the-number-of-seeds). |
-| `model` | str or `null` | `null` | Explicit detector weight file in `models/YOLO/`. When set, it replaces `architecture`/`num_seeds`, e.g. a COCO model (`yolo11x.pt`) with `bird_class_id: 14`. |
+| `model` | str, list or `null` | `null` | Explicit detector weight file in `models/YOLO/` (or a path). When set, it replaces `architecture`/`num_seeds`, e.g. a COCO model (`yolo11x.pt`) with `bird_class_id: 14`. A list of files runs them as an ensemble, like `num_seeds` > 1. |
 | `model_dir` | str | `"models/YOLO"` | Directory of the detector weights, relative to the project root. |
 | `bird_class_id` | int | `0` | Class index of "bird": `0` for the released 1-class detector, `14` for COCO models. |
 | `confidence_threshold` | float | `0.25` | **TUNABLE.** Minimum detector confidence. Up to release v1 the configured 0.2 had no effect: YOLO applied its own floor of 0.25, so the evaluation's thresholds below 0.25 all scored as 0.25 ([evaluation](detector-evaluation.md)). Since 2026-12-15 the configured value is passed to YOLO; 0.25 reproduces the v1 results. |

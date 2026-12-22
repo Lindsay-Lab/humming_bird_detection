@@ -297,13 +297,14 @@ class BirdDetector:
 def detector_paths(cfg: dict) -> list[Path]:
     """Weight files of the configured detector.
 
-    ``detector.model`` set: that single file (a name in models/YOLO, or a
-    path), e.g. a COCO model.  Otherwise the released fine-tuned detectors of
+    ``detector.model`` set: that file (a name in models/YOLO, or a path),
+    e.g. a COCO model; a list of files runs them as an ensemble.  Otherwise the released fine-tuned detectors of
     ``detector.architecture``, ``detector.num_seeds`` of them (seeds 0, 1, …).
     """
     det = cfg["detector"]
     if det.get("model"):
-        return [_project_paths.models / "YOLO" / det["model"]]
+        files = det["model"] if isinstance(det["model"], list) else [det["model"]]
+        return [_project_paths.models / "YOLO" / str(f) for f in files]
     from humming_bird_detection.models.registry import detector_files  # noqa: PLC0415
 
     return [

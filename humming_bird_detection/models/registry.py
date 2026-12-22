@@ -196,7 +196,7 @@ def required_files(cfg: dict, registry: dict | None = None) -> list[str]:
     names = {f.file for f in model_files(reg)}
     det = cfg["detector"]
     if det.get("model"):
-        need = [det["model"]]
+        need = list(det["model"]) if isinstance(det["model"], list) else [det["model"]]
     else:
         need = [
             f.file
