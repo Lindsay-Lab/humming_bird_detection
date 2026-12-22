@@ -36,6 +36,8 @@ singularity exec --nv \
     bash -c "
 source /ext3/miniforge3/etc/profile.d/conda.sh
 conda activate hbd
+# The repository's code wins over whatever version is installed in the env.
+export PYTHONPATH=/scratch/rg5022/Humming_Bird_Detection:\${PYTHONPATH:-}
 cd /scratch/rg5022/Humming_Bird_Detection
 
 python scripts/train_classifier.py \

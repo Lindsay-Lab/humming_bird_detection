@@ -53,6 +53,8 @@ singularity exec --nv \
     bash -s <<CONTAINER
 source /ext3/miniforge3/etc/profile.d/conda.sh
 conda activate hbd
+# The repository's code wins over whatever version is installed in the env.
+export PYTHONPATH=/scratch/rg5022/Humming_Bird_Detection:\${PYTHONPATH:-}
 set -euo pipefail
 cd $ROOT
 export HBD_ROOT=$ROOT

@@ -34,6 +34,8 @@ singularity exec --nv \
     bash -c "
 source /ext3/miniforge3/etc/profile.d/conda.sh
 conda activate hbd
+# The repository's code wins over whatever version is installed in the env.
+export PYTHONPATH=/scratch/rg5022/Humming_Bird_Detection:\${PYTHONPATH:-}
 export PYTHONPATH=$PYLIBS:\$PYTHONPATH
 export TORCH_HOME=/scratch/rg5022/torch_hub HF_HOME=/scratch/rg5022/hf_home
 if [ '$BACKBONE' = bioclip ] && ! python -c 'import open_clip' 2>/dev/null; then
