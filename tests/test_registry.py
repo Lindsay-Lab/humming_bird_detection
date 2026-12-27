@@ -231,6 +231,8 @@ def test_required_files_follow_config():
         "architecture": "yolo11m",
     }  # explicit file wins
     assert reg.required_files(cfg, r) == ["c.pt"]
+    cfg["detector"] = {"model": ["d_yolo11m_s0.pt", "/abs/run.pt"]}  # ensemble list
+    assert reg.required_files(cfg, r) == ["d_yolo11m_s0.pt", "c.pt"]
 
 
 def test_package_models_renames_class_and_writes_registry(tmp_path):
