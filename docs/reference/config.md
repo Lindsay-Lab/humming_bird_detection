@@ -39,11 +39,11 @@ All settings live in `data/interim/pipeline.yaml`. Values marked **TUNABLE** are
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `model` | str | `"hbd_hummingbird_classifier_v1.pt"` | Classifier weight file in `models/` (`hbd models download`). The pipeline stops if it is missing; it never runs an untrained classifier. |
+| `model` | str | `"hbd_hummingbird_classifier_v2.pt"` | Classifier weight file in `models/` (`hbd models download`). v2 has three classes (hummingbird, other bird, no bird); `hbd_hummingbird_classifier_v1.pt` is the previous two-class model. The pipeline stops if it is missing; it never runs an untrained classifier. |
 | `model_dir` | str | `"models"` | Directory containing the classifier checkpoint. |
 | `image_size` | int | `224` | Input size fed to EfficientNetV2-S. Do not change unless you retrain with a different input resolution. |
 | `hummingbird_label` | int | `1` | Numeric label assigned to positive (hummingbird) predictions. |
-| `confidence_threshold` | float | `0.5` | **TUNABLE.** Minimum sigmoid probability to classify as hummingbird. |
+| `confidence_threshold` | float | `0.9` | **TUNABLE.** Minimum P(hummingbird) to classify a box as hummingbird; below it, the more probable of other bird and no bird. 0.9 gives the fewest missed plus false visits with v2 ([evaluation](detector-evaluation.md#visit-evaluation-and-the-v2-classifier)); v1 used 0.5. |
 | `device` | str | `"auto"` | **TUNABLE.** Torch device for the classifier; same values as `detector.device`. |
 
 ## `training`

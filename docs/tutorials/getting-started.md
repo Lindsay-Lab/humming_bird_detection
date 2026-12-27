@@ -40,23 +40,25 @@ hbd models download
 This downloads the four files the default settings use, about 200 MB: three
 bird detectors and the hummingbird classifier. It checks their SHA-256
 checksums and puts them into `models/`. The files come from the project's
-GitHub release. Confirm with:
+GitHub releases (`models-v1` for the detectors, `models-v2` for the
+classifier). Confirm with:
 
 ```bash
 hbd models check
 ```
 
 ```
-Release v1  (* = used by the configuration)
+Release v2  (* = used by the configuration)
 * ok       detector   …/models/YOLO/hbd_bird_detector_v1_yolo11m_s0.pt
 * ok       detector   …/models/YOLO/hbd_bird_detector_v1_yolo11m_s1.pt
 * ok       detector   …/models/YOLO/hbd_bird_detector_v1_yolo11m_s2.pt
   missing  detector   …/models/YOLO/hbd_bird_detector_v1_yolo11x_s0.pt
   …
-* ok       classifier …/models/hbd_hummingbird_classifier_v1.pt
+  missing  classifier …/models/hbd_hummingbird_classifier_v1.pt
+* ok       classifier …/models/hbd_hummingbird_classifier_v2.pt
 ```
 
-Lines without `*` are optional detectors the default settings do not use.
+Lines without `*` are optional files the default settings do not use.
 
 If the download stops, run the command again; it continues where it stopped.
 If your institution provides a copy of the model files (e.g. on a cluster
