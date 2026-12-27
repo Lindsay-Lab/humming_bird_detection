@@ -253,10 +253,13 @@ the user guide describes every step and every output column.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_registry.py tests/test_cli.py -q
 
-- [ ] **R3 · Upload the release assets** — upload `dist/models/*` to the R0
+- [x] **R3 · Upload the release assets** — upload `dist/models/*` to the R0
   host and fill the URLs into `registry.json`.
   *Exit:* `hbd models download` into an empty directory succeeds from the
   public URLs.
+  Done 2026-12-09 (release `models-v1`, 11 assets); verified 2026-12-27:
+  `hbd models download --all` into an empty directory fetched and verified
+  the six detectors and classifier v1.
   touches: humming_bird_detection/models/registry.json
   depends: R0, R2
   model: user
