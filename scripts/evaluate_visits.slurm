@@ -35,7 +35,10 @@ EVAL=data/processed/eval_v12
 cd $ROOT
 source scripts/slurm_models.sh
 DETECTORS=$(hbd_detectors "${DETECTOR_ARCH:-yolo11m}" "${NUM_SEEDS:-3}") || exit 1
-if [ -n "${CLASSIFIER:-}" ]; then
+if [ "${CLASSIFIER:-}" = hbd_hummingbird_classifier_v1.pt ] && [ ! -f models/$CLASSIFIER ]; then
+    # A checkout that trained v1 itself has the training-run file instead.
+    CLS_PATH=$(hbd_classifier_v1) || exit 1
+elif [ -n "${CLASSIFIER:-}" ]; then
     CLS_PATH=models/$CLASSIFIER
     [ -f "$CLS_PATH" ] || { echo "classifier $CLS_PATH not found" >&2; exit 1; }
 else
