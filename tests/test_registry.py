@@ -95,6 +95,15 @@ def test_local_directory_mirror_and_env_override(tmp_path, monkeypatch):
     assert {c["status"] for c in reg.check(tmp_path / "m", r)} == {"ok"}
 
 
+def test_env_mirror_wins_over_file_url(tmp_path, monkeypatch):
+    files, r = _release(tmp_path)
+    for e in r["files"]:
+        e["url"] = "https://example.invalid/" + e["file"]
+    monkeypatch.setenv("HBD_MODELS_URL", str(files))
+    reg.download(tmp_path / "m", r, echo=lambda m: None)
+    assert {c["status"] for c in reg.check(tmp_path / "m", r)} == {"ok"}
+
+
 def test_no_location_configured(tmp_path, monkeypatch):
     _, r = _release(tmp_path)
     monkeypatch.delenv("HBD_MODELS_URL", raising=False)
