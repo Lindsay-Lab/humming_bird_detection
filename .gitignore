@@ -20,6 +20,8 @@ manuscript/
 /models/**/*.pth
 /models/**/*.onnx
 /models/YOLO/runs/
+# Probe features (scripts/train_probe.py); metrics.json stays tracked
+/models/probes/**/*.npz
 
 # IDE and agent-specific
 .vscode/
