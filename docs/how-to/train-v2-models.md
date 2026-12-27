@@ -10,7 +10,7 @@ repository root on the cluster, in this order.
 | Step | Command | Time | Output |
 |---|---|---|---|
 | 1. Crops | `sbatch scripts/prepare_classifier_data.slurm` | ~4 h, 1 GPU | `data/processed/classifier_v2/` |
-| 2. Classifier, 3 seeds | `sbatch scripts/train_classifier_v2.slurm` | ~8 h each, 1 GPU | `models/hummingbird_classifier_v2_s*_*.pt` |
+| 2. Classifier, 3 seeds | `sbatch scripts/train_classifier_v2.slurm` | ~10 min each, 1 GPU | `models/hummingbird_classifier_v2_s*_*.pt` |
 | 3. Probe benchmark | `sbatch scripts/train_probe.slurm` | ~4 h each, 1 GPU | `models/probes/*/metrics.json` |
 | 4. Visit evaluation | see below | ~12 h, 1 GPU | `reports/visit_eval_<tag>/` |
 

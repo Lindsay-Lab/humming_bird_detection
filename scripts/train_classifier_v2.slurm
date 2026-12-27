@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --nodes=1
-#SBATCH --time=08:00:00
+#SBATCH --time=01:00:00
 #SBATCH --account=torch_pr_628_general
 #SBATCH --array=0-2
 
@@ -39,6 +39,13 @@ conda activate hbd
 # The repository's code wins over whatever version is installed in the env.
 export PYTHONPATH=/scratch/rg5022/Humming_Bird_Detection:\${PYTHONPATH:-}
 cd /scratch/rg5022/Humming_Bird_Detection
+
+# The array tasks share one torch.hub cache.  Fetch the ImageNet weights under a
+# lock, so only one task downloads; parallel downloads replace the file while
+# another task reads it (OSError 116, stale file handle).
+export TORCH_HOME=/scratch/rg5022/torch_hub
+mkdir -p \$TORCH_HOME
+flock \$TORCH_HOME/.download.lock python -c 'from torchvision import models; models.EfficientNet_V2_S_Weights.IMAGENET1K_V1.get_state_dict(progress=False)'
 
 python scripts/train_classifier.py \
     --train-dir  data/processed/classifier_v2/train \
