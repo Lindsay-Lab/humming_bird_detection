@@ -7,7 +7,7 @@ downloads and refusing files whose checksum does not match.
 
 Download URL of a file: its own ``url`` if set, otherwise
 ``<base_url>/<file>``.  The environment variable ``HBD_MODELS_URL`` overrides
-``base_url``, e.g. for a mirror on a cluster file system or a lab server.
+both, e.g. for a mirror on a cluster file system or a lab server.
 """
 
 from __future__ import annotations
@@ -79,9 +79,10 @@ def detector_files(
 
 def file_url(f: ModelFile, registry: dict | None = None) -> str:
     reg = registry or load_registry()
-    if f.url:
+    mirror = os.environ.get("HBD_MODELS_URL")
+    if f.url and not mirror:
         return f.url
-    base = os.environ.get("HBD_MODELS_URL") or reg.get("base_url")
+    base = mirror or reg.get("base_url")
     if not base:
         raise RuntimeError(
             "No download location is configured for the model weights yet. "
@@ -196,7 +197,7 @@ def required_files(cfg: dict, registry: dict | None = None) -> list[str]:
     names = {f.file for f in model_files(reg)}
     det = cfg["detector"]
     if det.get("model"):
-        need = [det["model"]]
+        need = list(det["model"]) if isinstance(det["model"], list) else [det["model"]]
     else:
         need = [
             f.file

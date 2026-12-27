@@ -1,19 +1,23 @@
-# Model card — release v1
+# Model card — release v2
 
-Release v1 holds six bird detectors and one hummingbird classifier. The
-default configuration uses three of the detectors (yolo11m, seeds 0–2) as an
-ensemble, plus the classifier.
+Release v2 replaces the hummingbird classifier: v2 has three classes
+(`hummingbird`, `other_bird`, `no_bird`) instead of two. The six bird
+detectors are unchanged from release v1. The default configuration uses three
+of the detectors (yolo11m, seeds 0–2) as an ensemble, plus the v2 classifier
+at P(hummingbird) ≥ 0.9.
 
 | File | Role | Size | Licence |
 |---|---|---|---|
 | `hbd_bird_detector_v1_yolo11m_s{0,1,2}.pt` | find birds in a photo (bounding boxes); default | 41 MB each | AGPL-3.0 |
 | `hbd_bird_detector_v1_yolo11x_s{0,1,2}.pt` | the same, larger model; optional | 114 MB each | AGPL-3.0 |
-| `hbd_hummingbird_classifier_v1.pt` | decide for each box: hummingbird or other bird | 82 MB | MIT |
+| `hbd_hummingbird_classifier_v2.pt` | decide for each box: hummingbird, other bird or no bird; default | 82 MB | MIT |
+| `hbd_hummingbird_classifier_v1.pt` | previous classifier: hummingbird or other bird | 82 MB | MIT |
 
-Checksums: `SHA256SUMS` in the release, and
+Checksums: `SHA256SUMS` in each GitHub release (`models-v1`: the detectors
+and classifier v1; `models-v2`: classifier v2), and
 `humming_bird_detection/models/registry.json` in the package.
 `hbd models download` fetches and verifies the files the configuration uses
-(`--all` fetches all seven).
+(`--all` fetches all eight).
 
 ## Intended use
 
@@ -51,7 +55,41 @@ gallery before relying on the numbers.
   over the six models: precision 0.96–0.98, recall 0.95–0.97, mAP50
   0.98–0.99, mAP50-95 0.77–0.78.
 
-## Hummingbird classifier
+## Hummingbird classifier v2 (default)
+
+- **Architecture:** EfficientNetV2-S (ImageNet-pretrained), three outputs
+  (softmax), on 224×224 crops of the detector boxes. A box is a hummingbird
+  if P(hummingbird) ≥ `classifier.confidence_threshold` (0.9), otherwise the
+  more probable of `other_bird` and `no_bird`.
+- **Training data** (`scripts/prepare_classifier_data.py`): crops from the
+  Roboflow v4 frames, made exactly as at inference.
+  - `hummingbird` and `other_bird` (bananaquit): the labelled boxes;
+  - `no_bird`: boxes a detector finds that overlap no label, and random
+    patches of bird size; detections with confidence ≥ 0.5 on frames without
+    a label are left out, as probable unlabelled birds;
+  - split by motion event as for the detectors, so no event is in both
+    splits; test-set frames excluded.
+
+  | Split | hummingbird | other_bird | no_bird |
+  |---|---|---|---|
+  | train | 1129 | 2528 | 5485 |
+  | validation | 320 | 594 | 1371 |
+
+- **Training** (`scripts/train_classifier_v2.slurm`): class-weighted
+  cross-entropy, batch 128, lr 1.2e-3 for the head with the backbone frozen
+  for 5 epochs, then lr 1.2e-4 for the whole network, weight decay 1e-4,
+  early stopping after 8 epochs without improvement. Three seeds; the one
+  with the lowest validation loss is released: seed 2, run
+  `20261222_122505`, best epoch 10, validation loss 0.040.
+- **Validation** (2285 crops, hummingbird vs the other two classes): accuracy 0.992,
+  precision 0.975, recall 0.981.
+- **Foundation-model probes** (linear head on frozen features, same crops):
+  DINOv2 ViT-B/14 precision 0.975, recall 0.988; ViT-L/14 0.961 / 0.994;
+  BioCLIP 0.951 / 0.966. None is clearly better than v2 (2 of 320
+  hummingbird crops at most), so v2 stays EfficientNetV2-S
+  (`models/probes/*/metrics.json`).
+
+## Hummingbird classifier v1 (previous)
 
 - **Architecture:** EfficientNetV2-S (ImageNet-pretrained), binary output
   P(hummingbird), on 224×224 crops of the detector boxes with 10 % padding.
@@ -63,11 +101,29 @@ gallery before relying on the numbers.
   burst of photos can sit in both train and validation, so these numbers are
   probably optimistic. The test-set numbers below avoid this problem.
 
+## Visit performance on the Roboflow validation split
+
+1860 frames of the validation motion events (165 labelled hummingbird
+visits). They come from the training cameras, so these are **not held-out
+numbers**; v1's are optimistic, because its training saw some of these
+frames. Yolo11m × 3 seeds, detection threshold 0.25. 95 % intervals in
+brackets.
+
+| Classifier, threshold | Visit recall | Visit precision | False hummingbird visits |
+|---|---|---|---|
+| **v2, 0.9 (default)** | **0.970 (160/165) [0.931, 0.987]** | **0.964 (160/166) [0.923, 0.983]** | **6** |
+| v1, 0.5 (previous default) | 0.988 (163/165) [0.957, 0.997] | 0.836 (163/195) [0.778, 0.881] | 32 |
+
+The thresholds were chosen on these frames. Details, the 5 missed visits and
+the steps toward recall ≥ 0.99:
+[visit evaluation](detector-evaluation.md#visit-evaluation-and-the-v2-classifier).
+
 ## Performance on the held-out test set
 
 163 photos from cameras 3–5 (Jan–Feb 2024), labelled by hand, none used in
-training. Default settings: yolo11m × 3 seeds, detection threshold 0.2, SAHI
-off, classifier threshold 0.5. Details, and the effect of the other settings:
+training. Settings of release v1: yolo11m × 3 seeds, detection threshold 0.2
+(acting as 0.25), SAHI off, **v1 classifier** at threshold 0.5. The v2
+classifier is not yet scored on this set. Details, and the effect of the other settings:
 [detector evaluation](detector-evaluation.md).
 
 | Measure (per photo) | yolo11m × 3 (default) | yolo11m × 1 |
@@ -83,16 +139,23 @@ hummingbird photos.
 
 ## Known limitations
 
+- **v2 misses some hummingbirds v1 found.** On the validation split, v2
+  rejects 3 detected hummingbirds that v1 accepted: 2 as `no_bird`, 1 as
+  `other_bird`; two of the three with P(hummingbird) ≤ 0.004. Recall ≥ 0.99
+  is the target and is not yet reached.
+- **Single-frame visits are common.** Leave `visits.min_photos` at 1: 2 loses
+  74 of the 165 validation visits.
 - **The v1 classifier has no "no bird" class** (found 2026-12-14 on camera 1,
   `01_Amarylis`, January 2024). It learned hummingbird versus bananaquit only,
   so it calls almost anything that is not a bananaquit a hummingbird: 94 % of
   300 random background patches, feeder glass, wall edges, shadows, a cat and
   grackles, often with P(hummingbird) above 0.9. Of 24 sampled confident
   hummingbird calls on that camera, 8 were hummingbirds (precision ≈ 0.33,
-  95 % interval 0.16–0.55). The test-set precision below (0.96) came from
+  95 % interval 0.16–0.55). The test-set precision above (0.96) came from
   cameras where hummingbirds were common and few non-birds were detected.
   Release v2 adds the classes `other_bird` and `no_bird`
-  ([train the v2 models](../how-to/train-v2-models.md)).
+  ([train the v2 models](../how-to/train-v2-models.md)). Camera 1 has not
+  been re-scored with v2.
 - **The detection threshold below 0.25 had no effect** up to v1: YOLO
   applied its own floor of 0.25. The configuration now says 0.25, which
   reproduces the v1 results.
@@ -131,5 +194,6 @@ hummingbird photos.
 ## Citation and provenance
 
 Training runs: `models/YOLO/bird_detector_yolo11{m,x}_s{0,1,2}_*_metadata.json`
-(detectors) and `models/hummingbird_classifier_20260702_155236_metadata.json`
-(classifier), git commit `eb4ac5f9`.
+(detectors), `models/hummingbird_classifier_v2_s2_20261222_122505_metadata.json`
+(classifier v2) and `models/hummingbird_classifier_20260702_155236_metadata.json`
+(classifier v1), git commit `eb4ac5f9`.

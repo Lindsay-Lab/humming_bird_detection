@@ -431,3 +431,24 @@ def test_build_detector_returns_ensemble_for_several_seeds(monkeypatch):
             }
         )
     assert isinstance(det, EnsembleDetector) and len(det.members) == 3
+
+
+def test_detector_model_list_is_an_ensemble(tmp_path):
+    """detector.model may list files (e.g. training-run weights on a cluster)."""
+    from humming_bird_detection.models.detector import EnsembleDetector, detector_paths
+
+    files = [tmp_path / f"bird_detector_yolo11m_s{i}_x.pt" for i in range(3)]
+    for f in files:
+        f.write_bytes(b"")
+    cfg = {
+        "detector": {
+            "model": [str(f) for f in files],
+            "bird_class_id": 0,
+            "confidence_threshold": 0.25,
+        }
+    }
+    assert detector_paths(cfg) == files  # absolute paths survive the join
+    with patch("humming_bird_detection.models.detector.YOLO") as mock_yolo:
+        mock_yolo.return_value.names = {0: "item"}
+        det = build_detector(cfg)
+    assert isinstance(det, EnsembleDetector) and len(det.members) == 3

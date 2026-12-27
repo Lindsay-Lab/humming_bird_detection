@@ -10,11 +10,17 @@ repository root on the cluster, in this order.
 | Step | Command | Time | Output |
 |---|---|---|---|
 | 1. Crops | `sbatch scripts/prepare_classifier_data.slurm` | ~4 h, 1 GPU | `data/processed/classifier_v2/` |
-| 2. Classifier, 3 seeds | `sbatch scripts/train_classifier_v2.slurm` | ~8 h each, 1 GPU | `models/hummingbird_classifier_v2_s*_*.pt` |
+| 2. Classifier, 3 seeds | `sbatch scripts/train_classifier_v2.slurm` | ~10 min each, 1 GPU | `models/hummingbird_classifier_v2_s*_*.pt` |
 | 3. Probe benchmark | `sbatch scripts/train_probe.slurm` | ~4 h each, 1 GPU | `models/probes/*/metrics.json` |
 | 4. Visit evaluation | see below | ~12 h, 1 GPU | `reports/visit_eval_<tag>/` |
 
 Step 3 can run in parallel with step 2. Both need step 1.
+
+The scripts take the released v1 weights (`hbd_*_v1_*.pt`) when present, and
+otherwise the training-run files with the same weights:
+`models/YOLO/bird_detector_yolo11m_s<seed>_<stamp>.pt` and
+`models/hummingbird_classifier_20260702_155236.pt`
+(`scripts/slurm_models.sh`). Each job prints the files it uses.
 
 **After step 1**, open `data/processed/classifier_v2/review_candidates.csv`.
 It lists boxes a detector found with confidence ≥ 0.5 where the labels have no

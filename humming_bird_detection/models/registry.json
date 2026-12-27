@@ -1,5 +1,5 @@
 {
-  "release": "v1",
+  "release": "v2",
   "base_url": "https://github.com/Lindsay-Lab/humming_bird_detection/releases/download/models-v1",
   "files": [
     {
@@ -76,6 +76,15 @@
       "sha256": "392ea2ba116eb47e1c9a1af908e7eaa9f976dbcc1616895a68c69b5519dc81f8",
       "bytes": 81639364,
       "url": null
+    },
+    {
+      "role": "classifier",
+      "file": "hbd_hummingbird_classifier_v2.pt",
+      "subdir": "",
+      "license": "MIT",
+      "sha256": "dc38a55c56c9c9e64720b632b9b7a3af0f9271d7bc496d42fff400e436e2ad21",
+      "bytes": 81655024,
+      "url": "https://github.com/Lindsay-Lab/humming_bird_detection/releases/download/models-v2/hbd_hummingbird_classifier_v2.pt"
     }
   ]
 }

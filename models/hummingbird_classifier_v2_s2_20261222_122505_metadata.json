@@ -1,0 +1,34 @@
+{
+  "run_id": "20261222_122541",
+  "timestamp_utc": "2026-12-22T12:32:28.274836+00:00",
+  "slurm_job_id": "27601085",
+  "git_commit": "eb4ac5f93b868ba3c15554dd838e3348b62d054d",
+  "wandb": {
+    "run_id": "gjpw2mor",
+    "run_url": "https://wandb.ai/rgutzen/hummingbird-detection/runs/gjpw2mor",
+    "project": "hummingbird-detection",
+    "entity": null
+  },
+  "hyperparameters": {
+    "epochs": 50,
+    "batch_size": 128,
+    "lr": 0.0012,
+    "weight_decay": 0.0001,
+    "early_stopping_patience": 8,
+    "seed": 2
+  },
+  "data": {
+    "train_dir": "data/processed/classifier_v2/train",
+    "val_dir": "data/processed/classifier_v2/val"
+  },
+  "classes": [
+    "hummingbird",
+    "no_bird",
+    "other_bird"
+  ],
+  "results": {
+    "best_val_loss": 0.04024215447889637,
+    "best_epoch": 10
+  },
+  "output_path": "models/hummingbird_classifier_v2_s2_20261222_122505.pt"
+}

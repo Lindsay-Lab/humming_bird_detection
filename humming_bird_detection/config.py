@@ -45,6 +45,9 @@ def _validate_detector(cfg: dict) -> None:
             "Pipeline config needs detector.architecture (released fine-tuned detector, "
             "e.g. yolo11m) or detector.model (an explicit weight file)."
         )
+    model = det.get("model")
+    if isinstance(model, list) and not all(isinstance(m, str) and m for m in model):
+        raise ValueError(f"detector.model list must hold file names, got {model!r}")
     n = det.get("num_seeds", 1)
     if not isinstance(n, int) or n < 1:
         raise ValueError(f"detector.num_seeds must be a positive integer, got {n!r}")

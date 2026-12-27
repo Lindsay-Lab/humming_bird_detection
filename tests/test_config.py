@@ -202,3 +202,17 @@ def test_detector_needs_architecture_or_model(tmp_path):
     )
     with pytest.raises(ValueError, match="num_seeds"):
         load_config(p)
+
+
+def test_detector_model_list_must_hold_names(tmp_path):
+    p = tmp_path / "pipeline.yaml"
+    p.write_text(
+        "image: {margin_px: 272}\n"
+        "detector: {bird_class_id: 0, confidence_threshold: 0.25, model: [a.pt, '']}\n"
+        "classifier: {model: c.pt, image_size: 224, confidence_threshold: 0.5}\n"
+        "preprocessing: {pad_fraction: 0.1}\n"
+    )
+    with pytest.raises(ValueError, match="detector.model"):
+        load_config(p)
+    p.write_text(p.read_text().replace("a.pt, ''", "a.pt, b.pt"))
+    assert load_config(p)["detector"]["model"] == ["a.pt", "b.pt"]

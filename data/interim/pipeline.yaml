@@ -14,8 +14,9 @@ detector:
                            # (e.g. "yolo11x.pt" COCO with bird_class_id 14)
   model_dir: "models/YOLO"
   bird_class_id: 0         # 0 for the 1-class fine-tuned detector; 14 for COCO models
-  confidence_threshold: 0.25 # TUNABLE. Releases up to v1 said 0.2, but YOLO's internal floor of
-                           # 0.25 applied, so 0.25 reproduces their results (fixed 2026-12-15)
+  confidence_threshold: 0.25 # TUNABLE. Higher values lose hummingbird photos on the held-out test
+                           # set (0.6: 64 instead of 70 of 76; docs/reference/detector-evaluation.md).
+                           # Releases up to v1 said 0.2, but YOLO's internal floor of 0.25 applied
   imgsz: 640               # YOLO input size; the detector was trained at 640
   slice_grid: null         # SAHI fallback as [cols, rows] tiles; keep null with the fine-tuned
                            # detector (tiles cause many false positives on blank photos).
@@ -38,11 +39,12 @@ metadata:
   night_brightness: 0.15   # TUNABLE: ... or below this mean brightness (0-1). Day frames >= 0.39
 
 classifier:
-  model: "hbd_hummingbird_classifier_v1.pt"  # released classifier (`hbd models download`)
+  model: "hbd_hummingbird_classifier_v2.pt"  # released classifier (`hbd models download`); v2 = hummingbird / other_bird / no_bird
   model_dir: "models"
   image_size: 224
   hummingbird_label: 1
-  confidence_threshold: 0.5  # TUNABLE
+  confidence_threshold: 0.9  # TUNABLE: P(hummingbird) for a hummingbird. v2 (2026-12-27): fewest
+                           # missed + false hummingbird visits on the validation split. v1 used 0.5
   device: "auto"           # TUNABLE: auto (cuda > mps > cpu), cpu, cuda, cuda:0, mps
 
 training:

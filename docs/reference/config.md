@@ -15,7 +15,7 @@ All settings live in `data/interim/pipeline.yaml`. Values marked **TUNABLE** are
 |-----|------|---------|-------------|
 | `architecture` | str | `"yolo11m"` | **TUNABLE.** Released fine-tuned detector: `yolo11m` or `yolo11x`. Equally accurate on the test set; `yolo11x` takes twice the detection time. Ignored when `model` is set. |
 | `num_seeds` | int | `3` | **TUNABLE.** Number of seed models of `architecture` run on each photo (1–3, seeds 0, 1, 2 in order). Their boxes are merged by non-maximum suppression at `nms_iou_threshold`. More seeds find more birds and add a few false detections; see [the evaluation](detector-evaluation.md#choosing-the-architecture-and-the-number-of-seeds). |
-| `model` | str or `null` | `null` | Explicit detector weight file in `models/YOLO/`. When set, it replaces `architecture`/`num_seeds`, e.g. a COCO model (`yolo11x.pt`) with `bird_class_id: 14`. |
+| `model` | str, list or `null` | `null` | Explicit detector weight file in `models/YOLO/` (or a path). When set, it replaces `architecture`/`num_seeds`, e.g. a COCO model (`yolo11x.pt`) with `bird_class_id: 14`. A list of files runs them as an ensemble, like `num_seeds` > 1. |
 | `model_dir` | str | `"models/YOLO"` | Directory of the detector weights, relative to the project root. |
 | `bird_class_id` | int | `0` | Class index of "bird": `0` for the released 1-class detector, `14` for COCO models. |
 | `confidence_threshold` | float | `0.25` | **TUNABLE.** Minimum detector confidence. Up to release v1 the configured 0.2 had no effect: YOLO applied its own floor of 0.25, so the evaluation's thresholds below 0.25 all scored as 0.25 ([evaluation](detector-evaluation.md)). Since 2026-12-15 the configured value is passed to YOLO; 0.25 reproduces the v1 results. |
@@ -39,11 +39,11 @@ All settings live in `data/interim/pipeline.yaml`. Values marked **TUNABLE** are
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `model` | str | `"hbd_hummingbird_classifier_v1.pt"` | Classifier weight file in `models/` (`hbd models download`). The pipeline stops if it is missing; it never runs an untrained classifier. |
+| `model` | str | `"hbd_hummingbird_classifier_v2.pt"` | Classifier weight file in `models/` (`hbd models download`). v2 has three classes (hummingbird, other bird, no bird); `hbd_hummingbird_classifier_v1.pt` is the previous two-class model. The pipeline stops if it is missing; it never runs an untrained classifier. |
 | `model_dir` | str | `"models"` | Directory containing the classifier checkpoint. |
 | `image_size` | int | `224` | Input size fed to EfficientNetV2-S. Do not change unless you retrain with a different input resolution. |
 | `hummingbird_label` | int | `1` | Numeric label assigned to positive (hummingbird) predictions. |
-| `confidence_threshold` | float | `0.5` | **TUNABLE.** Minimum sigmoid probability to classify as hummingbird. |
+| `confidence_threshold` | float | `0.9` | **TUNABLE.** Minimum P(hummingbird) to classify a box as hummingbird; below it, the more probable of other bird and no bird. 0.9 gives the fewest missed plus false visits with v2 ([evaluation](detector-evaluation.md#visit-evaluation-and-the-v2-classifier)); v1 used 0.5. |
 | `device` | str | `"auto"` | **TUNABLE.** Torch device for the classifier; same values as `detector.device`. |
 
 ## `training`

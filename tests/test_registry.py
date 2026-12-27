@@ -95,6 +95,15 @@ def test_local_directory_mirror_and_env_override(tmp_path, monkeypatch):
     assert {c["status"] for c in reg.check(tmp_path / "m", r)} == {"ok"}
 
 
+def test_env_mirror_wins_over_file_url(tmp_path, monkeypatch):
+    files, r = _release(tmp_path)
+    for e in r["files"]:
+        e["url"] = "https://example.invalid/" + e["file"]
+    monkeypatch.setenv("HBD_MODELS_URL", str(files))
+    reg.download(tmp_path / "m", r, echo=lambda m: None)
+    assert {c["status"] for c in reg.check(tmp_path / "m", r)} == {"ok"}
+
+
 def test_no_location_configured(tmp_path, monkeypatch):
     _, r = _release(tmp_path)
     monkeypatch.delenv("HBD_MODELS_URL", raising=False)
@@ -222,6 +231,8 @@ def test_required_files_follow_config():
         "architecture": "yolo11m",
     }  # explicit file wins
     assert reg.required_files(cfg, r) == ["c.pt"]
+    cfg["detector"] = {"model": ["d_yolo11m_s0.pt", "/abs/run.pt"]}  # ensemble list
+    assert reg.required_files(cfg, r) == ["d_yolo11m_s0.pt", "c.pt"]
 
 
 def test_package_models_renames_class_and_writes_registry(tmp_path):

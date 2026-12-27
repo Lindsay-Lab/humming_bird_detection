@@ -253,10 +253,13 @@ the user guide describes every step and every output column.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_registry.py tests/test_cli.py -q
 
-- [ ] **R3 · Upload the release assets** — upload `dist/models/*` to the R0
+- [x] **R3 · Upload the release assets** — upload `dist/models/*` to the R0
   host and fill the URLs into `registry.json`.
   *Exit:* `hbd models download` into an empty directory succeeds from the
   public URLs.
+  Done 2026-12-09 (release `models-v1`, 11 assets); verified 2026-12-27:
+  `hbd models download --all` into an empty directory fetched and verified
+  the six detectors and classifier v1.
   touches: humming_bird_detection/models/registry.json
   depends: R0, R2
   model: user
@@ -519,7 +522,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_classifier.py tests/test_pipeline_outputs.py tests/test_docs_columns.py -q
 
-- [ ] **V6 · Train the three-class classifier on the cluster** — build the V4
+- [x] **V6 · Train the three-class classifier on the cluster** — build the V4
   data and train 3 seeds.
   *Exit:* three weight files with metadata in `models/`.
   touches: models/**
@@ -607,7 +610,7 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   model: claude-sonnet-5-5
   verify: conda run -n humming_bird_detection pytest tests/test_evaluate_visits.py -q
 
-- [ ] **V6b · Run the visit evaluation on the cluster** — after V6 (and V7),
+- [x] **V6b · Run the visit evaluation on the cluster** — after V6 (and V7),
   run `scripts/evaluate_visits.slurm` with `TAG=v1`
   (`CLASSIFIER=hbd_hummingbird_classifier_v1.pt`) and `TAG=v2`
   (`CLASSIFIER=hbd_hummingbird_classifier_v2.pt`); copy `reports/visit_eval_*`
@@ -620,10 +623,19 @@ measure: hummingbird cases for recall, hummingbird calls for precision.
   needs: work
   verify: manual: reports/visit_eval_v1/visit_eval.json and reports/visit_eval_v2/visit_eval.json exist
 
-- [ ] **V11 · Choose, adopt and report (delivery)** — from the V6b reports
+- [x] **V11 · Choose, adopt and report (delivery)** — from the V6b reports
   and the V7 probe metrics, adopt the classifier, detection and hummingbird
-  thresholds and `visits.min_photos` that maximise visit precision at visit
-  recall ≥ 0.99 on the Roboflow validation split; add the v2 classifier to the
+  thresholds and `visits.min_photos` that maximise visit precision at the
+  highest visit recall reached on the Roboflow validation split. Visit recall
+  ≥ 0.99 stays the target but does not gate delivery (ruling 2026-12-26, dec-28536710: v2
+  reaches 160/165 = 0.970 at every threshold pair); the report states the gap
+  and the steps proposed to close it. The highest recall is taken over the v2
+  configurations only (dec-74394579): v1 reaches 163/165, but its training saw
+  validation frames and it makes 4× the false visits. Thresholds
+  (dec-16210948, dec-21887828): the hummingbird threshold minimises missed +
+  false visits on the validation split; the detection threshold stays where
+  the held-out test set (F10) loses no hummingbird photos. Adopted: v2,
+  detection 0.25, hummingbird 0.9, `min_photos` 1. Add the v2 classifier to the
   registry (URL, SHA-256); update `pipeline.yaml`, the model card and the
   evaluation report. States plainly that these numbers share cameras with
   training and that held-out numbers wait for V8b.
